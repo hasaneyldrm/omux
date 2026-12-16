@@ -641,8 +641,9 @@ struct StackRow: View {
     }
 }
 
-/// Transcript modification dates per session, looked up at most every few minutes: the sidebar
-/// asks on every redraw.
+/// When each session's conversation last had a message, looked up at most every few minutes:
+/// the sidebar asks on every redraw. Not the file's modification date: Claude Code writes to the
+/// file as it resumes a conversation, which made every session look used at launch.
 @MainActor
 final class TranscriptDates {
     static let shared = TranscriptDates()
@@ -651,9 +652,22 @@ final class TranscriptDates {
     func date(for tab: TabItem) -> Date? {
         if let hit = cache[tab.id], Date().timeIntervalSince(hit.checked) < 300 { return hit.date }
         let url = Store.claudeTranscriptURL(tab.claudeSessionID.uuidString.lowercased())
-        let date = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        let date = url.flatMap { Self.lastMessage(in: $0) ?? (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) }
         cache[tab.id] = (Date(), date)
         return date
+    }
+
+    /// The last line with a time in the file's tail; the lines written on resuming have none.
+    nonisolated static func lastMessage(in url: URL) -> Date? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let size = try? file.seekToEnd() else { return nil }
+        try? file.seek(toOffset: size > 262_144 ? size - 262_144 : 0)
+        guard let data = try? file.readToEnd(),
+              let key = data.range(of: Data(#""timestamp":""#.utf8), options: .backwards),
+              let end = data[key.upperBound...].firstIndex(of: UInt8(ascii: "\"")) else { return nil }
+        return try? Date(String(decoding: data[key.upperBound..<end], as: UTF8.self),
+                         strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))
     }
 }
 
@@ -712,21 +726,26 @@ struct TabRow: View {
 
     var body: some View { WithRuntime(tab.id) { _ in sessionBody } }
 
-    /// Under the name: what the agent is doing while it works, waits or failed; otherwise when
-    /// the session was last used.
-    private func subtitle(_ rt: TabRuntime, showFolder: Bool) -> String? {
-        switch rt.statusState {
-        case .working, .blocked, .error: return rt.statusLine(showFolder: showFolder)
-        default:
-            guard let date = LastUsed.date(tab, rt) else { return rt.dormant ? "Paused" : rt.statusLine(showFolder: showFolder) }
-            // Restored at launch and not resumed yet is paused; a program that ended is stopped.
-            return (rt.dormant ? "Paused · " : rt.exited ? "Stopped · " : "") + LastUsed.text(date)
+    /// Under the name, after the state in words: what the agent is doing while it works, waits
+    /// or failed; otherwise when the session was last used.
+    private func detail(_ rt: TabRuntime, _ presence: SessionPresence) -> String? {
+        switch presence {
+        case .working, .needsYou, .failed: return rt.statusDetail
+        default: return LastUsed.date(tab, rt).map(LastUsed.text)
         }
+    }
+
+    /// The state in its own colour, then the rest, quieter.
+    private func line(_ rt: TabRuntime, _ presence: SessionPresence, _ rest: [String?]) -> Text {
+        let rest = rest.compactMap { $0 }.map { " · " + $0 }.joined()
+        return Text(presence.label(rt)).fontWeight(presence.isOn ? .medium : .regular).foregroundStyle(presence.color)
+            + Text(rest).foregroundStyle(.secondary)
     }
 
     /// Drawn again whenever this session's live state changes; see `WithRuntime`.
     @ViewBuilder private var sessionBody: some View {
         let rt = store.runtime[tab.id] ?? TabRuntime()
+        let presence = store.presence(tab)
         // Top-aligned so the dot stays beside the name when agent rows or buttons follow.
         HStack(alignment: .top, spacing: 8) {
             // The status dot turns into a close button on hover, as in Safari's tabs.
@@ -738,12 +757,7 @@ struct TabRow: View {
                     .buttonStyle(IconButtonStyle(size: 16))
                     .help("Close session")
                 } else {
-                    // A finished turn is nothing to look at: a quiet ring, not a green light.
-                    if rt.statusState == .done {
-                        Circle().strokeBorder(Color.secondary.opacity(0.55), lineWidth: 1.5).frame(width: 8, height: 8)
-                    } else {
-                        StatusDot(color: rt.statusColor ?? tab.color.color ?? Color.secondary.opacity(0.35), pulsing: rt.statusState == .working, size: 8)
-                    }
+                    PresenceDot(presence: presence, own: tab.color.color)
                 }
             }
             .frame(width: 10, height: 18)
@@ -765,8 +779,7 @@ struct TabRow: View {
                 } else if let worktree = tab.worktree {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.triangle.branch").imageScale(.small)
-                        Text(([worktree.branch, subtitle(rt, showFolder: false), agentCount].compactMap { $0 })
-                            .joined(separator: " · "))
+                        line(rt, presence, [worktree.branch, detail(rt, presence), agentCount])
                         if let stat = diffStats.stats[tab.id], !stat.isEmpty {
                             Stat(added: stat.added, removed: stat.removed).layoutPriority(1)
                         }
@@ -777,10 +790,9 @@ struct TabRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                } else if let line = [subtitle(rt, showFolder: showFolderPath), agentCount].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
-                    Text(line)
+                } else {
+                    line(rt, presence, [detail(rt, presence) ?? (showFolderPath && presence != .working ? rt.cwd?.tildeAbbreviated : nil), agentCount])
                         .font(.caption)
-                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if rt.awaitsPermission {
@@ -803,19 +815,18 @@ struct TabRow: View {
             // Centred on the name line, like the status dot, whatever follows below the name.
             ZStack {
                 if hovering {
-                    if rt.busy {
+                    // Only while there is something to interrupt: an open agent at its prompt has nothing.
+                    if store.canInterrupt(tab) {
                         Button { store.stop(tab.id) } label: { Image(systemName: "stop.fill").font(.system(size: 8)) }
                             .buttonStyle(IconButtonStyle(size: 18))
                             .help("Interrupt (Ctrl-C)")
-                    } else if !rt.agentConnected {
+                    } else if !presence.isOn {
                         Button { store.start(tab.id) } label: { Image(systemName: "play.fill").font(.system(size: 8)) }
                             .buttonStyle(IconButtonStyle(size: 18))
                             .help("Start or continue this session")
                     }
                 } else if rt.needsAttention {
                     Image(systemName: "bell.fill").font(.caption).foregroundStyle(Palette.needs)
-                } else if rt.hasActivity {
-                    Circle().fill(Palette.working).frame(width: 6, height: 6)
                 }
             }
             .frame(height: 18)
@@ -826,7 +837,7 @@ struct TabRow: View {
         .offset(x: hovering ? 2 : 0)
         .animation(.spring(response: 0.25, dampingFraction: 0.65), value: hovering)
         .padding(.vertical, compact ? 0 : 3)
-        .help(compact ? ([tab.worktree?.branch, subtitle(rt, showFolder: true), agentCount].compactMap { $0 }.joined(separator: " · ")) : "")
+        .help(compact ? ([presence.label(rt), tab.worktree?.branch, detail(rt, presence), agentCount].compactMap { $0 }.joined(separator: " · ")) : "")
         .onHover { over in
             pointerOver = over
             if over, !hoverBlocked { store.refreshBusyOnHover(tab.id) }
@@ -846,11 +857,11 @@ struct GroupHeader: View {
     }
 
     /// Among a workspace's projects: the project's own coloured mark, its name over its
-    /// folder, and how many of its sessions run and how many are stopped. A hairline above
+    /// folder, and how many of its sessions wait, work and are open. A hairline above
     /// sets it apart from the project before.
     private var workspaceBody: some View {
         let hue = ProjectMark.hue(group.name)
-        let (live, stopped) = store.liveCounts(group.tabs)
+        let counts = store.counts(group.tabs)
         return HStack(spacing: 9) {
             Text(ProjectMark.initials(group.name))
                 .font(.system(size: 9, weight: .bold))
@@ -892,7 +903,7 @@ struct GroupHeader: View {
                 Button { store.newTab(in: group.id, command: "") } label: { Image(systemName: "plus").font(.system(size: 9, weight: .semibold)) }
                     .help("New shell in \(group.name)")
             } else if !group.tabs.isEmpty {
-                CountChips(counts: SessionCounts(states: group.tabs.map { store.runtime[$0.id] ?? TabRuntime() }, live: group.tabs.map(store.isLive)))
+                CountChips(counts: counts)
             }
         }
         .buttonStyle(IconButtonStyle(size: 18))
@@ -900,7 +911,7 @@ struct GroupHeader: View {
         .padding(.top, 12)
         .padding(.bottom, 2)
         .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.06)).frame(height: 1).padding(.top, 2) }
-        .opacity(live == 0 && !hovering ? 0.75 : 1)
+        .opacity(counts.on == 0 && !hovering ? 0.75 : 1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { store.updateGroup(group.id) { $0.isCollapsed.toggle() } }

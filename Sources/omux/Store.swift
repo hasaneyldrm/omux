@@ -460,6 +460,27 @@ final class Store: ObservableObject {
         maximizedID = nil
     }
 
+    /// Sessions brought back at launch that have done nothing since. Coming up is not use: it
+    /// must not date the session, flag it as changed or move its project.
+    private var resumedAt: [UUID: Date] = [:]
+
+    /// Whether what the session reports now is only its start after a launch.
+    private func isComingUp(_ id: UUID, _ state: TabRuntime.StatusState?) -> Bool {
+        guard let since = resumedAt[id] else { return false }
+        if Self.endsComingUp(state, after: Date().timeIntervalSince(since)) { resumedAt[id] = nil; return false }
+        return true
+    }
+
+    /// A turn ends it at once. An agent resting at its prompt never does; a plain shell, which
+    /// reports no state, does after a minute.
+    nonisolated static func endsComingUp(_ state: TabRuntime.StatusState?, after elapsed: TimeInterval) -> Bool {
+        switch state {
+        case .working, .blocked, .done, .error: return true
+        case .idle: return false
+        case nil: return elapsed > 60
+        }
+    }
+
     private func startAllSessions() {
         let all = allTabs
         let ordered = all.filter { $0.tab.id == selectedTabID } + all.filter { $0.tab.id != selectedTabID }
@@ -468,6 +489,7 @@ final class Store: ObservableObject {
             let id = entry.tab.id
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.terminals[id] == nil, let loc = self.location(of: id) else { return }
+                self.resumedAt[id] = Date()
                 _ = self.makeTerminal(tab: self.groups[loc.group].tabs[loc.tab], group: self.groups[loc.group])
             }
             delay += 0.25
@@ -1380,13 +1402,17 @@ final class Store: ObservableObject {
             guard runtime[id]?.title != title else { return }
             refreshBusy(id)
             // Claude Code rewrites the title as its state changes; treat that as activity.
+            let comingUp = isComingUp(id, runtime[id]?.statusState)
             update(id) {
-                if $0.title != title, !isWatching(id) { $0.hasActivity = true }
-                if $0.title != title { $0.lastActivity = Date() }
+                if $0.title != title, !comingUp, !isWatching(id) { $0.hasActivity = true }
+                if $0.title != title, !comingUp { $0.lastActivity = Date() }
                 $0.title = title
             }
             if runtime[id]?.provider == .claude, tab(id)?.autoName == true,
-               let name = TabItem.name(fromTitle: title), tab(id)?.name != name {
+               let name = TabItem.name(fromTitle: title), tab(id)?.name != name,
+               // A shell at its prompt titles the window with its folder: not what was talked about.
+               name != runtime[id]?.cwd.map({ ($0 as NSString).lastPathComponent }),
+               name != group(containing: id)?.directory.map({ ($0 as NSString).lastPathComponent }) {
                 updateTab(id) { $0.name = name }
             }
         case .directory(let dir):
@@ -1545,7 +1571,8 @@ final class Store: ObservableObject {
 
     private func applyStatus(_ state: TabRuntime.StatusState?, kind: String?, message: String?, children: [TabRuntime.StatusChild], for id: UUID) {
         let previous = runtime[id]?.statusState
-        if state != nil { touchProject(of: id, activated: Self.startsTurn(from: previous, to: state), agentWasUp: previous != nil) }
+        let comingUp = isComingUp(id, state)
+        if state != nil, !comingUp { touchProject(of: id, activated: Self.startsTurn(from: previous, to: state), agentWasUp: previous != nil) }
         // A session still called "Session N" takes its name from its conversation: at once from
         // what was asked, then Claude Code's own title once the turn is over.
         if (state == .working && previous != .working) || (state == .done && previous != .done) { nameFromConversations([id]) }
@@ -1556,7 +1583,7 @@ final class Store: ObservableObject {
         // Subagent rows follow the session's turns: a child listed or a turn ended is worth a look.
         if previous != state || (runtime[id]?.statusChildren ?? []) != children { AgentMonitor.shared.schedulePoll() }
         update(id) {
-            if $0.statusState != state || $0.statusDetail != message { $0.lastActivity = Date() }
+            if !comingUp, $0.statusState != state || $0.statusDetail != message { $0.lastActivity = Date() }
             $0.statusState = state; $0.statusKind = kind; $0.statusDetail = message; $0.statusChildren = children
             if state == .blocked || state == .done, !isWatching(id) { $0.needsAttention = true }
         }
@@ -1853,12 +1880,6 @@ final class Store: ObservableObject {
     func isLive(_ tab: TabItem) -> Bool {
         guard let rt = runtime[tab.id], !rt.exited else { return false }
         return rt.agentConnected || rt.busy || rt.statusState != nil
-    }
-
-    /// How many of these sessions run, and how many are stopped.
-    func liveCounts(_ tabs: [TabItem]) -> (live: Int, stopped: Int) {
-        let live = tabs.filter(isLive).count
-        return (live, tabs.count - live)
     }
 
     /// Puts a project in a workspace, or takes it out of one with nil.

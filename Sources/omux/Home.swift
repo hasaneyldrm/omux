@@ -405,6 +405,7 @@ struct HomeView: View {
                     if let notice = home.notice {
                         Text(notice).font(.system(size: 11.5)).foregroundStyle(Palette.needs)
                     }
+                    HomeSessionsCard(columns: columns)
                     switch columns {
                     case 4:
                         row {
@@ -416,16 +417,15 @@ struct HomeView: View {
                             .frame(width: wide(2))
                         }
                         row { todo.frame(width: wide(2)); limits.frame(width: unit); modelsTile.frame(width: unit) }
-                        row { workingNow.frame(width: unit); pullRequests.frame(width: unit); projectsTile.frame(width: wide(2)) }
+                        row { pullRequests.frame(width: wide(2)); projectsTile.frame(width: wide(2)) }
                         tools
                     case 2:
                         row { promptsTile.frame(width: unit); tokensTile.frame(width: unit) }
                         needsYou; weekTile; todo
                         row { limits.frame(width: unit); modelsTile.frame(width: unit) }
-                        row { workingNow.frame(width: unit); pullRequests.frame(width: unit) }
-                        projectsTile; tools
+                        pullRequests; projectsTile; tools
                     default:
-                        promptsTile; tokensTile; needsYou; todo; workingNow; weekTile; modelsTile; projectsTile; limits; pullRequests; tools
+                        promptsTile; tokensTile; needsYou; todo; weekTile; modelsTile; projectsTile; limits; pullRequests; tools
                     }
                 }
                 .padding(.horizontal, 28)
@@ -476,18 +476,6 @@ struct HomeView: View {
                 }
                 .frame(maxHeight: 300)
                 .scrollBounceBehavior(.basedOnSize)
-            }
-        }
-    }
-
-    private var workingNow: some View {
-        HomeCard(title: "Working now", icon: "bolt", count: working.count, tint: Palette.working) {
-            if working.isEmpty {
-                HomeEmpty(text: "No agent is at work.")
-            } else {
-                ForEach(working, id: \.tab.id) { item in
-                    HomeSessionRow(tab: item.tab, group: item.group, buttons: false)
-                }
             }
         }
     }
@@ -673,14 +661,17 @@ private struct HomeSessionRow: View {
 
     var body: some View {
         WithRuntime(tab.id) { rt in
+            let presence = store.presence(tab)
             HStack(spacing: 9) {
-                StatusDot(color: rt.statusColor ?? Color.secondary.opacity(0.4), pulsing: rt.statusState == .working, size: 8)
+                PresenceDot(presence: presence)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text(tab.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                         Text(group.name).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1)
                     }
-                    Text(rt.statusLine(showFolder: false) ?? "Finished").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    (Text(presence.label(rt)).fontWeight(.medium).foregroundStyle(presence.color)
+                        + Text(rt.statusState == .done ? "" : rt.statusDetail.map { " · " + $0 } ?? "").foregroundStyle(.secondary))
+                        .font(.system(size: 11)).lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 if buttons, rt.awaitsPermission { PermissionButtons(tabID: tab.id).controlSize(.small) }
@@ -850,7 +841,7 @@ private struct HomeBar: View {
     }
 }
 
-private struct HomeEmpty: View {
+struct HomeEmpty: View {
     let text: String
     var body: some View {
         Text(text).font(.system(size: 11.5)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)

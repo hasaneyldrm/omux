@@ -252,13 +252,12 @@ struct ProjectMark: View {
         let waiting = states.filter { $0.statusState == .blocked || $0.needsAttention }.count
         let failed = states.filter { $0.statusState == .error }.count
         let working = states.filter { $0.statusState == .working }.count
-        let (live, stopped) = store.liveCounts(group.tabs)
         let state: Color? = waiting > 0 ? Palette.needs : failed > 0 ? Palette.error : working > 0 ? Palette.working : nil
         let hue = Self.hue(group.name)
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         // Not a Button for a project: on macOS a button keeps a drag from starting, and project
         // marks are dragged. A workspace's mark isn't, and is one.
-        let counts = SessionCounts(states: states, live: group.tabs.map(store.isLive))
+        let counts = store.counts(group.tabs)
         let face = HStack(spacing: 9) {
           VStack(spacing: 3) {
             tileFace(hue: hue, shape: shape)
@@ -292,13 +291,13 @@ struct ProjectMark: View {
                 .opacity(quiet && !shown && !hovering ? 0.55 : 1)
                 // A soft glow under the pointer; the mark itself stays where it is.
                 .shadow(color: hue.opacity(hovering ? 0.35 : 0), radius: hovering ? 6 : 0)
-            // How many sessions are at work, done and idle, as numbers under the tile.
+            // How many sessions wait, work and are open, as numbers under the tile.
             if stack == 0, !named, counts.total > 0 { CountChips(counts: counts).opacity(quiet && !shown && !hovering ? 0.55 : 1) }
           }
             if named {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(group.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-                    let doing = counts.total == 0 ? "No sessions" : counts.text
+                    let doing = counts.brief
                     Text(detail.map { $0 + " · " + doing } ?? doing)
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -320,7 +319,7 @@ struct ProjectMark: View {
             withAnimation(.spring(response: 0.42, dampingFraction: 0.6).delay(0.05)) { appeared = true }
         }
         // Open, the strip says all this itself.
-        .help(named ? "" : Self.summary(group.name, live: live, stopped: stopped, waiting: waiting, failed: failed, working: working))
+        .help(named ? "" : group.name + " · " + counts.text)
     }
 
     /// The cards behind a workspace's mark, one per project up to two, in the workspace's
@@ -376,22 +375,6 @@ struct ProjectMark: View {
         return letters.isEmpty ? "·" : letters.uppercased()
     }
 
-    /// "1 waiting · 1 failed", or how many sessions run and are stopped when nothing is going on.
-    static func doing(live: Int, stopped: Int, waiting: Int, failed: Int, working: Int) -> String {
-        var parts: [String] = []
-        if waiting > 0 { parts.append("\(waiting) waiting") }
-        if failed > 0 { parts.append("\(failed) failed") }
-        if working > 0 { parts.append("\(working) working") }
-        return parts.isEmpty ? SessionPips.text(live: live, stopped: stopped) : parts.joined(separator: " · ")
-    }
-
-    static func summary(_ name: String, live: Int, stopped: Int, waiting: Int, failed: Int, working: Int) -> String {
-        var parts = [SessionPips.text(live: live, stopped: stopped)]
-        if waiting > 0 { parts.append("\(waiting) waiting for you") }
-        if failed > 0 { parts.append("\(failed) stopped with an error") }
-        if working > 0 { parts.append("\(working) working") }
-        return name + " · " + parts.joined(separator: ", ")
-    }
 }
 
 /// The name of the project the list shows, with where it is, above its sessions.
@@ -442,7 +425,7 @@ struct RailWorkspaceTitle: View {
     var body: some View {
         let projects = store.projects(inWorkspace: name)
         let hue = ProjectMark.hue(name)
-        let (live, stopped) = store.liveCounts(projects.flatMap(\.tabs))
+        let counts = store.counts(projects.flatMap(\.tabs))
         HStack(spacing: 10) {
             Text(ProjectMark.initials(name))
                 .font(.system(size: 12, weight: .bold))
@@ -460,14 +443,12 @@ struct RailWorkspaceTitle: View {
                         .onTapGesture(count: 2) { store.renamingWorkspace = name }
                         .help("Double-click to rename")
                 }
-                // One line of text: the project count used to sit beside pips and a session
-                // count and was the part cut short ("2 proje…").
-                Text(([projects.count == 1 ? "1 project" : "\(projects.count) projects"]
-                      + (live + stopped > 0 ? [SessionPips.text(live: live, stopped: stopped)] : [])).joined(separator: " · "))
+                // What the sessions do; the projects are listed right below and need no count.
+                Text(counts.total > 0 ? counts.brief : projects.count == 1 ? "1 project" : "\(projects.count) projects")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .help(counts.text)
             }
         }
         .id(name)
@@ -638,104 +619,6 @@ private struct AddProjectRow: View {
         .padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
         .contentShape(Rectangle())
-    }
-}
-
-/// A session's state at a glance, one pip each: filled green while it runs, an empty ring while
-/// it is stopped. Past `max` the last place says how many more there are.
-/// A project's sessions by what they are doing: at work (working or waiting for you), done
-/// (the agent finished its turn and is still up) and idle (stopped, or up with nothing to do).
-struct SessionCounts: Equatable {
-    var active = 0
-    var done = 0
-    var idle = 0
-    var total: Int { active + done + idle }
-
-    init(states: [TabRuntime], live: [Bool]) {
-        for (state, up) in zip(states, live) {
-            if up, state.busy || state.statusState == .working || state.statusState == .blocked || state.needsAttention { active += 1 }
-            else if up, state.statusState == .done { done += 1 }
-            else { idle += 1 }
-        }
-    }
-
-    var text: String {
-        [active > 0 ? "\(active) active" : nil, done > 0 ? "\(done) done" : nil, idle > 0 ? "\(idle) idle" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
-    }
-}
-
-/// The counts as small numbers side by side: blue at work, a check for done, grey idle.
-struct CountChips: View {
-    let counts: SessionCounts
-
-    var body: some View {
-        HStack(spacing: 2.5) {
-            if counts.active > 0 { Text("\(counts.active)").foregroundStyle(Palette.working) }
-            if counts.done > 0 {
-                HStack(spacing: 0.5) {
-                    Image(systemName: "checkmark").font(.system(size: 6.5, weight: .heavy))
-                    Text("\(counts.done)")
-                }
-                .foregroundStyle(.primary.opacity(0.85))
-            }
-            if counts.idle > 0 { Text("\(counts.idle)").foregroundStyle(.secondary.opacity(0.8)) }
-        }
-        .font(.system(size: 9, weight: .bold).monospacedDigit())
-        .fixedSize()
-        .help(counts.text)
-    }
-}
-
-struct SessionPips: View {
-    let live: Int
-    let stopped: Int
-    var max = 5
-    var size: CGFloat = 5
-
-    static func text(live: Int, stopped: Int) -> String {
-        if live + stopped == 0 { return "No sessions" }
-        return [live > 0 ? "\(live) running" : nil, stopped > 0 ? "\(stopped) stopped" : nil].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    var body: some View {
-        let total = live + stopped
-        let shown = total > max ? max - 1 : total
-        HStack(spacing: size * 0.6) {
-            ForEach(0..<shown, id: \.self) { index in
-                if index < live {
-                    Circle().fill(Palette.done).frame(width: size, height: size)
-                } else {
-                    Circle().strokeBorder(Color.secondary.opacity(0.8), lineWidth: Swift.max(0.9, size * 0.24)).frame(width: size, height: size)
-                }
-            }
-            if total > max {
-                Text("+\(total - shown)")
-                    .font(.system(size: size * 1.9, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
-        }
-        .help(Self.text(live: live, stopped: stopped))
-    }
-}
-
-/// "● 2 active" or "○ 1 stopped", for headings and project headers.
-struct LiveCountLabel: View {
-    let count: Int
-    let live: Bool
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(live ? Palette.done : Color.clear)
-                .overlay(Circle().strokeBorder(live ? Color.clear : Color.secondary.opacity(0.7), lineWidth: 1.2))
-                .frame(width: 6, height: 6)
-            Text("\(count) \(live ? "active" : "stopped")")
-                .monospacedDigit()
-                .foregroundStyle(live && count > 0 ? AnyShapeStyle(.primary.opacity(0.85)) : AnyShapeStyle(.secondary))
-        }
-        .opacity(count == 0 ? 0.55 : 1)
     }
 }
 
@@ -998,7 +881,7 @@ struct ListWorkspaceHeader: View {
     var body: some View {
         let projects = store.projects(inWorkspace: name)
         let hue = ProjectMark.hue(name)
-        let (live, stopped) = store.liveCounts(projects.flatMap(\.tabs))
+        let counts = store.counts(projects.flatMap(\.tabs))
         HStack(spacing: 7) {
             Image(systemName: "chevron.right")
                 .font(.system(size: 8, weight: .bold))
@@ -1014,7 +897,7 @@ struct ListWorkspaceHeader: View {
                 WorkspaceNameField(name: name)
             } else {
                 Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Text(projects.isEmpty ? "empty" : SessionPips.text(live: live, stopped: stopped))
+                Text(projects.isEmpty ? "empty" : counts.brief)
                     .font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
             }
             Spacer(minLength: 0)

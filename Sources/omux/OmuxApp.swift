@@ -792,7 +792,7 @@ struct SessionHeader: View {
                 if tabbed, let group = store.selectedGroup {
                     SessionTabs(group: group)
                 } else {
-                    StatusDot(color: rt.statusColor ?? tab.color.color ?? Color.secondary.opacity(0.4), pulsing: rt.statusState == .working, size: 8)
+                    PresenceDot(presence: store.presence(tab), own: tab.color.color)
                     Text(tab.name)
                         .font(.system(size: 11, weight: .semibold))
                         .lineLimit(1)
@@ -823,12 +823,12 @@ struct SessionHeader: View {
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
-                if rt.busy {
+                if store.canInterrupt(tab) {
                     Button { store.stop(tab.id) } label: {
                         Image(systemName: "stop.fill").font(.system(size: 8)).frame(width: 14, height: 14).contentShape(Rectangle())
                     }
                     .help("Interrupt (Ctrl-C)")
-                } else if !rt.agentConnected {
+                } else if !store.presence(tab).isOn {
                     Button { store.start(tab.id) } label: {
                         Image(systemName: "play.fill").font(.system(size: 8)).frame(width: 14, height: 14).contentShape(Rectangle())
                     }
@@ -964,7 +964,7 @@ struct SplitPane: View {
             HStack(spacing: 8) {
                 if let tab = store.tab(tabID) {
                     let rt = store.runtime[tabID] ?? TabRuntime()
-                    StatusDot(color: rt.statusColor ?? tab.color.color ?? Color.secondary.opacity(0.4), pulsing: rt.statusState == .working, size: 7)
+                    PresenceDot(presence: store.presence(tab), own: tab.color.color, size: 7)
                     Text(tab.name)
                         .font(.system(size: 11, weight: selected ? .semibold : .regular))
                         .lineLimit(1)

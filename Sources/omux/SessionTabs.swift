@@ -116,7 +116,7 @@ private struct SessionTab: View {
             // Waiting for an answer: the tab blinks slowly until it gets one, open or not.
             let waiting = runtime.statusState == .blocked || runtime.needsAttention
             HStack(spacing: 6) {
-                StatusDot(color: runtime.statusColor ?? tab.color.color ?? Color.secondary.opacity(0.4), pulsing: runtime.statusState == .working, size: 7)
+                PresenceDot(presence: store.presence(tab), own: tab.color.color, size: 7)
                 Text(tab.name)
                     .font(.system(size: 11, weight: open ? .semibold : .medium))
                     .foregroundStyle(open || waiting ? .primary : .secondary)
