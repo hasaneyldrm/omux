@@ -3,101 +3,96 @@
     <channel>
         <title>omux</title>
         <item>
-            <title>0.12.2</title>
-            <pubDate>Mon, 16 Nov 2026 13:56:45 +0300</pubDate>
+            <title>0.12.7</title>
+            <pubDate>Sun, 29 Nov 2026 15:14:49 +0300</pubDate>
             <link>https://omux.app</link>
-            <sparkle:version>20</sparkle:version>
-            <sparkle:shortVersionString>0.12.2</sparkle:shortVersionString>
+            <sparkle:version>25</sparkle:version>
+            <sparkle:shortVersionString>0.12.7</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<html><body style="font: 13px -apple-system, sans-serif">
+<h3>Security</h3>
+<ul>
+<li><strong>Each session has its own <code>omux</code> token.</strong> Every session shared one, so a session could name a sibling in <code>OMUX_TAB_ID</code> and type into it. A token now only works for the session it was made for. Thanks to Samet Samyeli (#83).</li>
+<li><strong>Review notes are no longer run by the shell.</strong> Sent from Changes to a session whose agent had quit, the notes were typed at the shell prompt, which ran <code>$(…)</code> in a note or a file name. They now wait for the agent, starting it first if needed. Thanks to Samet Samyeli (#76).</li>
+<li><strong>Adding an MCP server asks first.</strong> The Add server form now confirms in omux's own window, showing the command or address in full, before anything is added.</li>
+</ul>
+<h3>Added</h3>
+<ul>
+<li><strong>Statistics: a range and Share.</strong> 24 hours, 7 days, 30 days or a month, with everything on the page following it. Share makes a card to post or a full report, with a choice of projects and switches to hide project names, session titles and commit messages; copy it as an image or Markdown, or save a PNG or PDF. Thanks to Hasan Emir Yıldırım (#63).</li>
+<li><strong>Migrate from Muxy.</strong> Settings › Migration brings over Muxy's projects, with their pictures, and the settings omux has a counterpart for. Muxy's files are only read. Thanks to ZgrK (#86).</li>
+<li><strong>Follow the system's light or dark appearance.</strong> Settings › Appearance › Match system appearance, with a theme of your choice for each. Off by default. Thanks to Ahmet Bedir (#85).</li>
+<li><strong>A colour-blind friendly status palette.</strong> Settings › Appearance › Status colours switches working, needs you, done, failed and subagent to the Okabe–Ito colours. Thanks to Yunus Emre Özbucak (#72).</li>
+<li><strong>The Vesper theme.</strong> Thanks to Anıl Soylu (#77).</li>
+<li><strong>Terminal keys.</strong> ⌘⌫, ⌘← and ⌘→ edit the line, ⌘F searches the scrollback (⌘G and ⇧⌘G for next and previous), and Session › Clear Terminal (⇧⌘K) empties it. Thanks to Anıl Soylu (#78).</li>
+<li><strong>Panes from the keyboard.</strong> ⌘D and ⇧⌘D open a shell to the right or below; ⌥⌘ with an arrow goes to the pane on that side. Thanks to Anıl Soylu (#79).</li>
+<li><strong>An update button in the sidebar</strong> once a newer version has been found, so "Remind Me Later" doesn't hide it until the next day. Thanks to Anıl Soylu (#80).</li>
+<li><strong>A pull request that conflicts with its base says so</strong>, with "Ask Session to Resolve Conflicts" in its popover and the session's menu. Thanks to Anıl Soylu (#81).</li>
+<li><strong>Mark files as viewed in Changes.</strong> The mark goes away when the file changes again. Thanks to Anıl Soylu (#82).</li>
+</ul>
+<h3>Fixed</h3>
+<ul>
+<li><strong>A workspace omux can't read is kept, not saved over.</strong> An unreadable <code>workspace.json</code> was replaced by "Default" and its backup a save later. The file is now copied aside first, one bad session no longer takes every project with it, and a notice says where the copy is. Thanks to Samet Samyeli (#75).</li>
+<li><strong>An <code>omux</code> command that hangs up early no longer quits omux.</strong> The guard from 0.12.5 missed the case where the tool was gone before omux picked up the connection. Thanks to Anıl Soylu (#84).</li>
+<li><strong>A Codex conversation redraws only what changed</strong>, not every finished command every five seconds. Thanks to Samet Samyeli (#74).</li>
+<li><strong>Subagents follow the conversation <code>claude</code> is on.</strong> The Agents tab and the sidebar count looked for subagents under the conversation omux started the session with, so after a <code>claude --resume</code> typed into the session, or a /resume or /clear, they showed "No agents in this session" while agents ran. They now follow the running <code>claude</code>, as the transcript view does. (#88)</li>
+<li><strong>The running <code>claude</code> is found when it runs with <code>CLAUDE_CONFIG_DIR</code> set.</strong> Claude Code then keeps its process record in that folder instead of <code>~/.claude</code>, where omux looked, so the transcript view stayed on the session's first conversation. omux now reads the folder from the process's environment. Thanks to Ozan Bilgili (#89).</li>
+</ul>
+</body></html>
+]]></description>
+            <enclosure url="https://github.com/onurozcan/omux/releases/download/v0.12.7/omux-0.12.7.zip" length="35189569" type="application/octet-stream" sparkle:edSignature="JgvQuL7N2sSuMKutUqaPwOqQRMV0zoaPitGrX4QfXpaiOtUxg7K3VSZN3HphphadPnNhSbPBZUhaZx9l8GXuAQ=="/>
+        </item>
+        <item>
+            <title>0.12.6</title>
+            <pubDate>Sun, 22 Nov 2026 10:45:27 +0300</pubDate>
+            <link>https://omux.app</link>
+            <sparkle:version>24</sparkle:version>
+            <sparkle:shortVersionString>0.12.6</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<html><body style="font: 13px -apple-system, sans-serif">
+<h3>Security</h3>
+<ul>
+<li><strong>Text in a reply can no longer become part of the conversation page.</strong> A reply, a thinking block or an image record could carry markup that the page drew as real elements, and a click on them could add an MCP server, add a permission rule or type a command into the session. The text could come from anything the agent read: a web page, a README, an issue. Replies now pass an allowlist, pictures are checked where they are read and where they are drawn, and omux only acts on a request from the page when it matches what omux itself put there. Thanks to Yusuf Karan (#73).</li>
+</ul>
+</body></html>
+]]></description>
+            <enclosure url="https://github.com/onurozcan/omux/releases/download/v0.12.6/omux-0.12.6.zip" length="34854299" type="application/octet-stream" sparkle:edSignature="n6F3dRoSBIr2m/jdSYbAWKBGPQoqz0mLPJoVqOD7Jp0ozXOK74uIWm8lUgLs8QKRUAv8q12rnKQDOiccqsvmBQ=="/>
+        </item>
+        <item>
+            <title>0.12.5</title>
+            <pubDate>Sat, 21 Nov 2026 21:06:37 +0300</pubDate>
+            <link>https://omux.app</link>
+            <sparkle:version>23</sparkle:version>
+            <sparkle:shortVersionString>0.12.5</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <description><![CDATA[<html><body style="font: 13px -apple-system, sans-serif">
 <h3>Added</h3>
 <ul>
-<li><strong>A split button in the session header.</strong> One button opens a menu: a new shell to the right or below, or another session of the project beside this one. The same choices stay in a session's own menu, and each pane keeps its buttons.</li>
+<li><strong>A project's icon from its website.</strong> Edit Project… takes a website next to the icon: "Use Site's Icon" fetches the largest icon the site declares and keeps a copy, like a chosen picture. omux contacts only the site you typed, and only when you press the button.</li>
 </ul>
 <h3>Changed</h3>
 <ul>
-<li><strong>The message box is as wide as the conversation.</strong> The cards and the box under them share their edges, and with the transcript set to Wide or Narrow the box and the cards that ask something narrow with it. The band behind the box and the line over it are gone: it stands on the panel itself.</li>
-<li><strong>No scroll bar and no dots beside the conversation.</strong> The row of dots that jumped between prompts and the scroll bar are gone, and the cards take the room. Folded turns and ⌘F find an earlier prompt.</li>
-<li><strong>The right panel is one surface.</strong> Files, Changes, Browser and Agents sit on the conversation's own background, where the file tree and the list of changes were a lighter grey. Its tabs are drawn as the session header draws its sessions, on the same strip at the same height.</li>
-</ul>
-</body></html>
-]]></description>
-            <enclosure url="https://github.com/onurozcan/omux/releases/download/v0.12.2/omux-0.12.2.zip" length="34065998" type="application/octet-stream" sparkle:edSignature="LZZOv1uUnkDV+V9PYdwkxSw2HDRJ6uEtHGKIUOyyeplYvUnbdK+1l+S5Gn0cNBELQbS4cZKRaECvqIwWzZx2AQ=="/>
-        </item>
-        <item>
-            <title>0.12.1</title>
-            <pubDate>Mon, 16 Nov 2026 12:18:42 +0300</pubDate>
-            <link>https://omux.app</link>
-            <sparkle:version>19</sparkle:version>
-            <sparkle:shortVersionString>0.12.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description><![CDATA[<html><body style="font: 13px -apple-system, sans-serif">
-<h3>Changed</h3>
-<ul>
-<li><strong>The rail has colour of its own.</strong> Each project's tile is dark with a faint sheen, and its initials are in a colour that belongs to the project, taken from its name so it is the same on every launch. The project on show fills softly with that colour. What needs you is a dot on the tile's corner again: amber for a session that waits, red for one that failed, blue for one at work.</li>
-<li><strong>A project click goes back to where you were in it.</strong> Picking a project on the rail switches the window to it, on the session that was open when you last left that project; it is remembered across launches. A project not visited yet shows the session that waits for you, else the one worked in last.</li>
-<li><strong>The rail opens after a good second.</strong> Resting the pointer on it for 1.2 seconds shows the names, where a third of a second did; a click on a tile is still immediate.</li>
+<li><strong>The open tab shows only the session's name.</strong> What the session is doing moved to the tab's tooltip; the dot still shows its state.</li>
 </ul>
 <h3>Fixed</h3>
 <ul>
-<li><strong>A working card keeps its outline.</strong> Beside a Thinking row the outline of the turn at work fell back to the fainter colour, and every block that joined the card slid in from below, opening a gap in the outline for a moment each time the Working line changed. Blocks of a card now arrive in place and share one outline.</li>
+<li><strong>A file named by part of its path opens.</strong> A path in a reply like <code>Store/review-notes.txt</code> was a link that did nothing unless the file sat right under the session's folder. It is now also looked for under the project's folder, among the files the agent wrote in the conversation, and anywhere in the project; when it can't be found, the compose box says so.</li>
+<li><strong>Changing the model or effort keeps what you were writing.</strong> The chips sent their command the way a message is sent, which emptied the box.</li>
+<li><strong>↑ brings back your last message.</strong> A slash command sent earlier, the chips' included, counted as the newest entry and came back first.</li>
+<li><strong>A stuck helper command can't freeze omux.</strong> git, gh, ssh and the agent CLIs are waited on until they exit, not until every process they left behind lets go of their output, and what runs in the background has a time limit. A commit hook or dotfile that leaves a process behind no longer freezes the window on ⌘W or stops pull request badges, diff stats and the Changes list from updating. (#66, thanks Anıl Soylu)</li>
+<li><strong>The <code>omux</code> command can't take the app down.</strong> A tool that hung up before its reply made the app exit, with every session in it. (#66)</li>
+<li><strong>Closing a worktree session, committing and sending images don't hold the window.</strong> The git checks before the close and commit questions, and the thumbnails of images in a prompt, are made off the main thread. (#71)</li>
+<li><strong>A file from another machine stays in its own folder here.</strong> A path with ".." in it could put the copy anywhere on this Mac. (#70)</li>
+<li><strong>Save in the file editor writes what the editor holds.</strong> Save and "Save mine" wrote the text from the last ⌘S, or nothing. (#67)</li>
+<li><strong>The conversation follows <code>/clear</code>.</strong> The panel stayed on the cleared conversation, or caught up only every ten seconds. (#69)</li>
+<li><strong>A Codex that restarts after updating itself stays in the background,</strong> and a slow shutdown blocks one restart, not every one after it. (#68)</li>
+<li><strong>Double-clicking the window's top strip fills the screen,</strong> or minimizes, as System Settings says. (#65)</li>
 </ul>
 </body></html>
 ]]></description>
-            <enclosure url="https://github.com/onurozcan/omux/releases/download/v0.12.1/omux-0.12.1.zip" length="34054639" type="application/octet-stream" sparkle:edSignature="jew8w+Ohydd/CYU3rX/7wgeghrxNr94Whxgn0/Ch76uGx+aSqbqx3pkqfJmsBbYaiOkt8TjoovSRWHaX/3PSBw=="/>
-        </item>
-        <item>
-            <title>0.12.0</title>
-            <pubDate>Mon, 16 Nov 2026 00:35:55 +0300</pubDate>
-            <link>https://omux.app</link>
-            <sparkle:version>18</sparkle:version>
-            <sparkle:shortVersionString>0.12.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description><![CDATA[<html><body style="font: 13px -apple-system, sans-serif">
-<h3>Added</h3>
-<ul>
-<li><strong>Projects on a rail.</strong> The sidebar's projects are tiles on a narrow strip, each in the colour of what most needs you: amber when a session waits, red when one failed, blue while one works, grey when nothing is going on. A bar marks the project on show, and the list beside the strip holds that project's sessions. Resting the pointer on the strip opens it over the list with every project's name and what its sessions are doing. Idle projects fold into one tile. Settings › General › Sidebar › Projects brings back the single list.</li>
-<li><strong>Sessions as tabs.</strong> Closing the session list (⌃⌘S) keeps the rail and turns the project's sessions into tabs along the top of the window: agents on the left, the open one wide enough to say what it is doing, and shells apart on the right. A tab whose agent waits for you blinks slowly. Arrows, a sideways swipe or the mouse wheel move a row that doesn't fit.</li>
-<li><strong>Turn cards.</strong> In the transcript view each request, its work and its answer are one card. The request is its header, and a foot says how many steps it took, how long, and which files it changed, each one a way into Changes. The two latest turns show in full; older ones fold to their header and open with a click. Settings › Appearance › Transcript › Turns goes back to the plain stream.</li>
-<li><strong>One message box for panes.</strong> With several panes on screen no pane has a box of its own: the one under them all writes to the active pane and names it. A pane showing its terminal gets a line that types a command into it.</li>
-<li><strong>A queue you can see.</strong> Prompts sent while the agent works wait on a shelf on top of the message box, in order, where they can be moved earlier or later, taken back into the box to change, removed, or all sent now. It replaces the strip that floated over the transcript.</li>
-<li><strong>How full the context is.</strong> The session header shows the model and a small meter of the context against the model's window, such as "65k of 1M", amber from three quarters and red from nine tenths.</li>
-<li><strong>Machines have a place in omux.</strong> File › New Remote Project… (⌃⌘N) makes a project on another machine in one step: pick the machine from the ones you've used or the names in <code>~/.ssh/config</code>, or type one; browse its folders; and Test says before anything is created whether it can be reached, what system it is, whether Claude Code is there and whether the folder exists. A mistyped name is caught there, not in a session that won't connect. Settings › Machines lists every machine with how it is and what runs on it, where a session can be closed, a session started by omux on another Mac can be opened here, and omux can be taken off a machine. The sidebar marks a project whose machine can't be reached and says why. A machine name ssh would read as an option is refused.</li>
-<li><strong>Machines from the compose box.</strong> <code>/machines</code> shows the machines projects run on as a card in the transcript, each with how it is and what uses it; <code>/machine</code> shows the one this session runs on; <code>/remote devbox ~/code/app</code> opens New Remote Project with the machine and folder filled in and looked at. In a session on another machine, <code>@</code> offers that machine's files, a pasted image or attached file is copied there first so the agent can read it, and <code>/mcp</code>, <code>/plugins</code> and the like go to the agent's own dialog, since the settings that count are the machine's.</li>
-<li><strong>Projects on another machine.</strong> A project can name a machine you reach with ssh (Edit Project › Machine): a name from <code>~/.ssh/config</code> or <code>user@address</code>. Its sessions run there and keep running when the Mac sleeps or omux quits; open omux again and each session is as it was left, its screen restored. omux sets itself up on the machine the first time, over the same SSH connection, with nothing to install by hand, and one connection per machine is shared so a password or passphrase is asked for once. The terminal, the status in the sidebar, the transcript view and the subagent list work as they do for local sessions: the conversation's files are copied to the Mac as they grow. A dropped connection reconnects by itself and picks up where it was. Closing a session in omux closes it on the machine. The Files tab lists the machine's folder and opens its files from a copy kept fresh, saved back in place when you edit; the Changes tab shows the checkout's changes and diffs there. Codex runs on the machine too: its app-server is started there and reached through an SSH tunnel, so its transcript, approvals and status work as they do locally. Not yet for remote projects: Git worktrees, and opening a pull request from omux. Linux on Intel and on ARM. Updating omux updates the machine too, without touching what runs there: a session started under the older version carries on under it, and the newer one takes over once nothing is running.</li>
-<li><strong>More commands in the compose box.</strong> Typing <code>/</code> now offers <code>/remote-control</code> and the rest of Claude Code's commands that were missing from the list, such as <code>/add-dir</code>, <code>/fast</code>, <code>/code-review</code>, <code>/security-review</code>, <code>/export</code> and <code>/tasks</code>, along with the commands and skills of installed plugins, named as Claude Code names them. They could be typed in full before, but nothing suggested them.</li>
-</ul>
-<h3>Changed</h3>
-<ul>
-<li><strong>Whatever the agent asks is a proper card.</strong> Permissions, questions, plans, a folder to trust and a model switch share one layout above the message box: a mark for the kind of prompt, the question as its title, the detail under it, and full-size buttons with the main answer filled.</li>
-<li><strong>The question card is tighter.</strong> Each choice is one line, its name followed by what it means, and the field for an answer in your own words looks like the message box, with its send button inside.</li>
-<li><strong>The right panel's tabs are one control.</strong> Files, Changes, Browser and Agents are a segmented control the width of the panel, level with the session header; in a narrow panel only the open tab keeps its name.</li>
-<li><strong>Files gives the folder the whole panel</strong> until a file is open, and an open file has a close button that brings it back. Folders you opened stay open when the tree refreshes.</li>
-<li><strong>Changes reads lighter.</strong> Added and removed lines carry a coloured bar in the gutter, a new file is no longer washed green from top to bottom, and each file in the list shows five squares for its balance of added and removed lines.</li>
-<li><strong>The Browser's address is one field,</strong> with a mark for the kind of page (this Mac, https, a file) and reload inside it.</li>
-<li><strong>Selection is soft everywhere.</strong> The session list, Changes and Files draw a quiet rounded highlight where the system drew a solid bar; the arrow keys still walk Changes and Files, and in Files right and left open and close a folder.</li>
-<li><strong>Usage limits are rings on the rail,</strong> one inside the other, with the figures beside them when the rail is open. They stay in view when the session list is closed.</li>
-<li><strong>The compose box says what the next turn runs with.</strong> Model, effort and permission mode are chips with a mark and a chevron: "Fable 5.1", "Auto effort", "Auto mode".</li>
-<li><strong>One button for the terminal behind a transcript.</strong> An eye in the session header shows the session's terminal and, lit, goes back to the conversation. The two split buttons left the header: a shell beside or below a session is in the session's menu, and on each pane.</li>
-<li><strong>Black and Neutral are the defaults.</strong> A new install starts on the Black theme with the Neutral accent, and with the transcript at 12 pt; the request at the top of a card is 13 pt, the size of the message box.</li>
-<li><strong>Links open in the session's browser.</strong> A web address clicked in the transcript, or ⌘-clicked in the terminal, shows in that session's Browser tab, beside the conversation it came from, where it used to open the default browser in another window. The Browser tab's button still takes the page to the default browser. Mail addresses and other apps' links go to the system as before.</li>
-<li><strong>Neutral reaches the transcript's working colour.</strong> With the Neutral accent, the Bash tag, running tool rows, spinners, the reply's caret, the Working dot and the starting cards are grey too. The sidebar and the session header keep the working blue.</li>
-</ul>
-<h3>Fixed</h3>
-<ul>
-<li><strong>A single question shows its choices again.</strong> Claude Code now draws a one-question dialog with a single chip where it had a row of tabs, and omux, finding no tabs, showed only a field to type in. The card reads the new dialog and offers the options as before.</li>
-<li><strong>A prompt reaches a resumed Claude Code that never reported in.</strong> The message box waited for Claude Code to say it was ready, and a resumed session that didn't say so kept the prompt for two minutes and then handed it back. Its prompt box, steady on the screen for five seconds, now counts as ready.</li>
-<li><strong>The starting card goes away once Claude Code is up.</strong> It stayed over the message box while Claude Code was already waiting at its own prompt.</li>
-<li><strong>Queued prompts are matched to Claude Code's records more reliably.</strong> A prompt and its record are compared after the same clean-up on both sides and by the start of the text with spacing evened out, so a very long prompt, or one with an image path in it, is recognised as queued and as taken. A prompt handed to the agent under either of the reasons Claude Code records counts as delivered.</li>
-<li><strong>A prompt can no longer be stuck on "Queued".</strong> Once the agent has been idle for five seconds, any prompt still shown as queued is settled as sent: an agent with something in its queue starts on it at once, so by then it was taken. A record omux fails to match now costs a short delay, not a label that stays until restart.</li>
-<li><strong>A pasted prompt no longer stays "Queued" after the agent takes it.</strong> A prompt that was pasted, sent while the agent worked and picked up mid-turn kept its Queued label for good, because Claude Code records pasted text in a wrapper omux mistook for a system message.</li>
-</ul>
-</body></html>
-]]></description>
-            <enclosure url="https://github.com/onurozcan/omux/releases/download/v0.12.0/omux-0.12.0.zip" length="34048756" type="application/octet-stream" sparkle:edSignature="YQx7Ypf0zKtiHcwzDLK3mR+Fegl7U2JAsjETr/grl4qkT6mZUXROvZKVmXf1r8UiBSkvgeByFw4J6M9FObE6BA=="/>
+            <enclosure url="https://github.com/onurozcan/omux/releases/download/v0.12.5/omux-0.12.5.zip" length="34850563" type="application/octet-stream" sparkle:edSignature="+jup/fEm8cM8Or2avaROdBPgj4rY1/T9Lqtin20g8RrLPzA2LTvb3SInDGjEYYgAwiSq7IBUOlGRIkTFnAOtDw=="/>
         </item>
     </channel>
 </rss>

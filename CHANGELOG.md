@@ -2,7 +2,86 @@
 
 All notable changes to omux are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [0.12.7] - 2026-11-29
+
+### Security
+- **Each session has its own `omux` token.** Every session shared one, so a session could name a sibling in `OMUX_TAB_ID` and type into it. A token now only works for the session it was made for. Thanks to Samet Samyeli (#83).
+- **Review notes are no longer run by the shell.** Sent from Changes to a session whose agent had quit, the notes were typed at the shell prompt, which ran `$(…)` in a note or a file name. They now wait for the agent, starting it first if needed. Thanks to Samet Samyeli (#76).
+- **Adding an MCP server asks first.** The Add server form now confirms in omux's own window, showing the command or address in full, before anything is added.
+
+### Added
+- **Statistics: a range and Share.** 24 hours, 7 days, 30 days or a month, with everything on the page following it. Share makes a card to post or a full report, with a choice of projects and switches to hide project names, session titles and commit messages; copy it as an image or Markdown, or save a PNG or PDF. Thanks to Hasan Emir Yıldırım (#63).
+- **Migrate from Muxy.** Settings › Migration brings over Muxy's projects, with their pictures, and the settings omux has a counterpart for. Muxy's files are only read. Thanks to ZgrK (#86).
+- **Follow the system's light or dark appearance.** Settings › Appearance › Match system appearance, with a theme of your choice for each. Off by default. Thanks to Ahmet Bedir (#85).
+- **A colour-blind friendly status palette.** Settings › Appearance › Status colours switches working, needs you, done, failed and subagent to the Okabe–Ito colours. Thanks to Yunus Emre Özbucak (#72).
+- **The Vesper theme.** Thanks to Anıl Soylu (#77).
+- **Terminal keys.** ⌘⌫, ⌘← and ⌘→ edit the line, ⌘F searches the scrollback (⌘G and ⇧⌘G for next and previous), and Session › Clear Terminal (⇧⌘K) empties it. Thanks to Anıl Soylu (#78).
+- **Panes from the keyboard.** ⌘D and ⇧⌘D open a shell to the right or below; ⌥⌘ with an arrow goes to the pane on that side. Thanks to Anıl Soylu (#79).
+- **An update button in the sidebar** once a newer version has been found, so "Remind Me Later" doesn't hide it until the next day. Thanks to Anıl Soylu (#80).
+- **A pull request that conflicts with its base says so**, with "Ask Session to Resolve Conflicts" in its popover and the session's menu. Thanks to Anıl Soylu (#81).
+- **Mark files as viewed in Changes.** The mark goes away when the file changes again. Thanks to Anıl Soylu (#82).
+
+### Fixed
+- **A workspace omux can't read is kept, not saved over.** An unreadable `workspace.json` was replaced by "Default" and its backup a save later. The file is now copied aside first, one bad session no longer takes every project with it, and a notice says where the copy is. Thanks to Samet Samyeli (#75).
+- **An `omux` command that hangs up early no longer quits omux.** The guard from 0.12.5 missed the case where the tool was gone before omux picked up the connection. Thanks to Anıl Soylu (#84).
+- **A Codex conversation redraws only what changed**, not every finished command every five seconds. Thanks to Samet Samyeli (#74).
+- **Subagents follow the conversation `claude` is on.** The Agents tab and the sidebar count looked for subagents under the conversation omux started the session with, so after a `claude --resume` typed into the session, or a /resume or /clear, they showed "No agents in this session" while agents ran. They now follow the running `claude`, as the transcript view does. (#88)
+- **The running `claude` is found when it runs with `CLAUDE_CONFIG_DIR` set.** Claude Code then keeps its process record in that folder instead of `~/.claude`, where omux looked, so the transcript view stayed on the session's first conversation. omux now reads the folder from the process's environment. Thanks to Ozan Bilgili (#89).
+
+## [0.12.6] - 2026-11-22
+
+### Security
+- **Text in a reply can no longer become part of the conversation page.** A reply, a thinking block or an image record could carry markup that the page drew as real elements, and a click on them could add an MCP server, add a permission rule or type a command into the session. The text could come from anything the agent read: a web page, a README, an issue. Replies now pass an allowlist, pictures are checked where they are read and where they are drawn, and omux only acts on a request from the page when it matches what omux itself put there. Thanks to Yusuf Karan (#73).
+
+## [0.12.5] - 2026-11-21
+
+### Added
+- **A project's icon from its website.** Edit Project… takes a website next to the icon: "Use Site's Icon" fetches the largest icon the site declares and keeps a copy, like a chosen picture. omux contacts only the site you typed, and only when you press the button.
+
+### Changed
+- **The open tab shows only the session's name.** What the session is doing moved to the tab's tooltip; the dot still shows its state.
+
+### Fixed
+- **A file named by part of its path opens.** A path in a reply like `Store/review-notes.txt` was a link that did nothing unless the file sat right under the session's folder. It is now also looked for under the project's folder, among the files the agent wrote in the conversation, and anywhere in the project; when it can't be found, the compose box says so.
+- **Changing the model or effort keeps what you were writing.** The chips sent their command the way a message is sent, which emptied the box.
+- **↑ brings back your last message.** A slash command sent earlier, the chips' included, counted as the newest entry and came back first.
+- **A stuck helper command can't freeze omux.** git, gh, ssh and the agent CLIs are waited on until they exit, not until every process they left behind lets go of their output, and what runs in the background has a time limit. A commit hook or dotfile that leaves a process behind no longer freezes the window on ⌘W or stops pull request badges, diff stats and the Changes list from updating. (#66, thanks Anıl Soylu)
+- **The `omux` command can't take the app down.** A tool that hung up before its reply made the app exit, with every session in it. (#66)
+- **Closing a worktree session, committing and sending images don't hold the window.** The git checks before the close and commit questions, and the thumbnails of images in a prompt, are made off the main thread. (#71)
+- **A file from another machine stays in its own folder here.** A path with ".." in it could put the copy anywhere on this Mac. (#70)
+- **Save in the file editor writes what the editor holds.** Save and "Save mine" wrote the text from the last ⌘S, or nothing. (#67)
+- **The conversation follows `/clear`.** The panel stayed on the cleared conversation, or caught up only every ten seconds. (#69)
+- **A Codex that restarts after updating itself stays in the background,** and a slow shutdown blocks one restart, not every one after it. (#68)
+- **Double-clicking the window's top strip fills the screen,** or minimizes, as System Settings says. (#65)
+
+## [0.12.4] - 2026-11-19
+
+### Added
+- **Home is a bento box.** Its cards are tiles of different sizes on a grid: two large figures for today's prompts and tokens, the week's bars, models and projects in tiles of their own, beside the sessions that need you, the to-dos, limits and pull requests. Four columns on a wide window, two on a narrow one.
+- **Tools on Home.** A card lists what your agents have on this Mac: MCP servers, plugins, skills, subagents, commands and hooks, each with a count, a filter for long lists, and a switch between Claude Code's and Codex's. It shows what is set up for you, so there in every session.
+- **Statistics.** A page on your work with Claude Code, from the chart button on the rail or ⇧⌘Y: active time, days, sessions, tokens and commits for a month, a calendar of the last year by time or tokens, a bubble per project and session sized by its tokens, hours per day, and a log of each day's sessions with what was asked and what was committed. Click a day, a project or a session to narrow the whole page to it. Thanks to Hasan Emir Yıldırım (#61).
+- **Project icons.** Edit Project… takes a picture for the project; it shows on its rail tile in place of the initials. omux keeps its own small square copy, so the original can move. Thanks to Mücahit ŞEN (#62).
+- **Skip permission prompts.** Claude Code can start without asking before commands and edits, for every project (Settings › Sessions › "Start Claude Code in bypass permissions mode", #62) or for one (Edit Project… › "Skip permission prompts"; such a project carries a crossed shield next to its name). Both are off unless you turn them on, apply to sessions started afterwards, and leave alone a command that names its own permission mode.
+
+### Fixed
+- **Claude's limits on Home.** Home's card and the rail's ring each asked for the limits, and the second was turned away with "Usage unavailable"; they now share one reading.
+
+## [0.12.3] - 2026-11-18
+
+### Added
+- **Home.** The first tile on the project rail opens a screen with the sessions that need you and the ones at work, a to-do list whose items can be sent to a session or a new one, this week's prompts and tokens per day, per project and per model across Claude Code and Codex, both agents' plan limits and pull requests. The share button on the week's figures makes a picture of today or the week, sized for X at 1600×900 with omux.app in its corner, to copy or save; project names stay off it unless you tick them. Settings › General › Home turns it off.
+- **Links can open in your default browser.** Settings › General › Links chooses where a web link clicked in a conversation or a terminal opens: omux's browser beside the session, as before, or the browser macOS opens links with.
+
+### Changed
+- **The request stays at the top of a long turn.** While you scroll through a turn card, its request is held at the top of the conversation, so the card's sides end in its own rounded top instead of running off the page like a window border. It slides away as the card ends; a request longer than a few lines isn't held.
+- **The panels are cards.** The session list, the conversation and the right panel are each a rounded card with a faint edge on a darker backdrop, like the tiles of the project rail; their header rows sit on the backdrop above them.
+- **The rail's spacing is even.** Tiles have the same margin on both sides, and the limits ring, history and settings at the foot are the same width.
+- **Idle projects fold back when the pointer leaves the rail.** Listed from their "+N" tile, they stay only while the pointer is on the rail; an idle project that is on show keeps the list open.
+- **Starting Claude Code is one line.** The card with the terminal's last lines is a single quiet line above the message box, and it shows only after a message was sent to a session that has to start. A stopped session no longer shows it.
+
+### Fixed
+- **A message sent to a stopped session arrives.** A session whose agent had ended could show "Starting Claude Code" and hold the message; omux now checks whether the agent is still there before it waits, and starts it again when it isn't.
+- **Allow answers the prompt it is shown for.** The Allow and Deny buttons checked a stale reading of whether the agent was running and could do nothing.
 
 ## [0.12.2] - 2026-11-16
 

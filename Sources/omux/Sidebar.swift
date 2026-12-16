@@ -147,6 +147,8 @@ struct Sidebar: View {
         return HStack(spacing: 0) {
             if rail { Color.clear.frame(width: ProjectRail.width) }
             listColumn(all: all, skipped: skipped, shown: shown)
+                .padding(.bottom, Glass.gap)
+                .padding(.leading, Glass.gap)
                 // Under the open strip the list takes nothing: not a click, not a hover.
                 .allowsHitTesting(!(rail && railState.open))
                 .environment(\.hoverBlocked, rail && railState.open)
@@ -170,7 +172,7 @@ struct Sidebar: View {
             // The list follows the selection to its project, wherever it was made.
             railState.noteSelection(in: store)
         }
-        .background(Color(nsColor: theme.chrome))
+        .background(Glass.backdrop(theme))
         .contextMenu {
             // Empty-space menu; rows and project headers override it with their own.
             Button("New Project") { store.newGroup() }
@@ -214,6 +216,7 @@ struct Sidebar: View {
                         .help("Open folder as a project (⌘O)")
                     Button { store.showRecentSessions = true } label: { Image(systemName: "clock.arrow.circlepath") }
                         .help("Open recent conversation (⇧⌘O)")
+                    UpdateAvailableButton()
                     SettingsLink { Image(systemName: "gearshape") }
                         .help("Settings (⌘,)")
                 }
@@ -222,9 +225,12 @@ struct Sidebar: View {
             .foregroundStyle(.secondary)
             .padding(.trailing, 8)
             .frame(height: 28)
+            .actsAsTitleBar()
             // The list grows into the title bar's safe area when it touches it, which would put it
             // over the buttons and take their clicks. A 1pt gap keeps it below them.
             Spacer(minLength: 0).frame(height: 1)
+            // The card starts under the window's buttons, which lie over this column's corner.
+            VStack(spacing: 0) {
             if let name = shownWorkspace {
                 RailWorkspaceTitle(name: name)
             } else if rail, let group = shownGroup {
@@ -266,6 +272,9 @@ struct Sidebar: View {
                 Hairline()
                 UsageView()
             }
+            }
+            .background(LinearGradient(colors: [.white.opacity(0.07), .white.opacity(0.025)], startPoint: .top, endPoint: .bottom))
+            .glassCard()
         }
     }
 }
@@ -709,7 +718,7 @@ struct TabRow: View {
         switch rt.statusState {
         case .working, .blocked, .error: return rt.statusLine(showFolder: showFolder)
         default:
-            guard let date = LastUsed.date(tab, rt) else { return rt.statusLine(showFolder: showFolder) }
+            guard let date = LastUsed.date(tab, rt) else { return rt.dormant ? "Paused" : rt.statusLine(showFolder: showFolder) }
             // Restored at launch and not resumed yet is paused; a program that ended is stopped.
             return (rt.dormant ? "Paused · " : rt.exited ? "Stopped · " : "") + LastUsed.text(date)
         }
@@ -915,6 +924,10 @@ struct GroupHeader: View {
             if group.pinned {
                 Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.tertiary).help("Pinned to the top")
             }
+            if group.skipPermissions, group.provider == .claude {
+                Image(systemName: "shield.slash.fill").font(.system(size: 8.5)).foregroundStyle(Palette.needs)
+                    .help("New Claude Code sessions here skip permission prompts")
+            }
             if let host = group.host, group.isRemote { MachineBadge(host: host) }
             Spacer()
             if !hovering { counts }
@@ -1042,6 +1055,9 @@ struct TabMenu: View {
                 Button("Open Pull Request #\(pr.number)") { NSWorkspace.shared.open(pr.url) }
                 if pr.checksResult == .failed {
                     Button("Send Failing Checks to Session") { store.sendFailingChecks(tab.id) }
+                }
+                if pr.conflicts == true {
+                    Button("Ask Session to Resolve Conflicts") { store.sendConflicts(tab.id) }
                 }
             } else if let pr = pulls.requests[tab.id], pr.state == .merged {
                 Button("Delete Merged Worktree…") { store.cleanUpMergedWorktree(tab.id) }

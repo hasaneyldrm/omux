@@ -42,6 +42,8 @@ final class Store: ObservableObject {
         didSet {
             // Deferred: this fires inside the List's selection update.
             guard let id = selectedTabID else { return }
+            // Going to a session leaves Home, also when it is the session that was selected already.
+            if HomeState.shared.shown { HomeState.shared.shown = false }
             if let maximized = maximizedID, maximized != id { maximizedID = nil }
             DispatchQueue.main.async { [weak self] in
                 self?.clearAttention(id)
@@ -137,7 +139,8 @@ final class Store: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
 
     private init() {
-        let saved = Persistence.loadWorkspace()
+        let loaded = Persistence.loadWorkspace()
+        let saved = loaded.workspace
         var groups = saved?.groups ?? []
         if groups.isEmpty {
             groups = [TabGroup(name: "Default", tabs: [TabItem(name: "Session 1")])]
@@ -204,6 +207,12 @@ final class Store: ObservableObject {
             self?.save()
         }
         if saved == nil { save() }
+        if !loaded.kept.isEmpty {
+            let paths = loaded.kept.map { ($0.path as NSString).abbreviatingWithTildeInPath }
+            Notices.shared.post("omux couldn't read all of its saved projects",
+                                detail: "It opened what it could and kept the file as it was: " + paths.joined(separator: ", "),
+                                isError: true)
+        }
         // Fresh installs (no workspace yet) get the welcome sheet; updates don't. It stays under
         // Help › Welcome to omux. A beat later, so the window is there to present it on.
         if !UserDefaults.standard.bool(forKey: Prefs.welcomed) {
@@ -402,6 +411,14 @@ final class Store: ObservableObject {
         selectedTabID = id
     }
 
+    /// Selects the pane across `edge` of the selected one; it takes keyboard focus as on a click.
+    /// Nothing happens with one pane on screen, a maximized one included, since there is no
+    /// neighbour in sight to go to.
+    func focusPane(toward edge: Edge) {
+        guard let selected = selectedTabID, let next = shownLayout?.neighbour(of: selected, toward: edge) else { return }
+        selectedTabID = next
+    }
+
     func maximize(_ id: UUID) {
         selectedTabID = id
         maximizedID = id
@@ -588,8 +605,10 @@ final class Store: ObservableObject {
         if let effort = tab.effort ?? group.effort, !effort.isEmpty, effort != "default", effort != "auto", !raw.contains("--effort") {
             flags += " --effort \(effort)"
         }
-        let resume = SessionProvider.claudeCommand(raw, sessionID: tab.claudeSessionID, conversationExists: true) + flags
-        let fresh = SessionProvider.claudeCommand(raw, sessionID: tab.claudeSessionID, conversationExists: false) + flags
+        // The project's own switch first; Settings' switch then leaves a command that has a mode alone.
+        if tab.skipsPermissions(in: group) { flags += " --dangerously-skip-permissions" }
+        let resume = Self.bypassIfEnabled(SessionProvider.claudeCommand(raw, sessionID: tab.claudeSessionID, conversationExists: true) + flags)
+        let fresh = Self.bypassIfEnabled(SessionProvider.claudeCommand(raw, sessionID: tab.claudeSessionID, conversationExists: false) + flags)
         if RemoteHost.mirroredTranscript(tab.claudeSessionID.uuidString.lowercased()) != nil || resume == fresh { return resume }
         return "\(resume) || \(fresh)"
     }
@@ -759,7 +778,18 @@ final class Store: ObservableObject {
             return
         }
         guard let view = terminals[id], runtime[id]?.awaitsPermission == true else { return }
-        view.send(txt: allow ? "1" : "\u{1b}")
+        view.send(txt: allow ? Self.allowKeys(for: view.lastLines(24)) : "\u{1b}")
+    }
+
+    /// The keys that pick "Yes" on the permission prompt on screen. Most prompts number their
+    /// options and take "1"; one that lists a bare Yes and No (publishing an artifact) ignores
+    /// digits and takes Return on the highlighted row, or "y".
+    nonisolated static func allowKeys(for lines: [String]) -> String {
+        let numbered = lines.contains { $0.range(of: #"^[\s│]*(❯\s*)?1\.\s"#, options: .regularExpression) != nil }
+        if numbered { return "1" }
+        let highlighted = lines.last { $0.range(of: #"^[\s│]*❯\s*\S"#, options: .regularExpression) != nil }
+        if let highlighted, highlighted.range(of: #"\b(yes|allow)\b"#, options: [.regularExpression, .caseInsensitive]) != nil { return "\r" }
+        return "y"
     }
 
     /// Shows the right panel on the given tab.
@@ -802,9 +832,10 @@ final class Store: ObservableObject {
     /// Opens a link from a session, clicked in its terminal or its transcript. A web address
     /// shows in that session's own browser, beside the conversation it came from; the Browser
     /// tab has a button to take the page to the default browser. Anything else, such as a
-    /// mail address, is the system's to open.
+    /// mail address, is the system's to open, and so is every link when Settings says so.
     func openLink(_ url: URL, in id: UUID?) {
-        guard let id = id ?? selectedTabID, TermView.webURL(from: url.absoluteString) != nil else {
+        guard UserDefaults.standard.string(forKey: Prefs.openLinksIn) != "system",
+              let id = id ?? selectedTabID, TermView.webURL(from: url.absoluteString) != nil else {
             NSWorkspace.shared.open(url)
             return
         }
@@ -854,7 +885,8 @@ final class Store: ObservableObject {
                 // "Please restart Codex." Do that once, so the session doesn't sit in a shell.
                 if Self.asksForRestart(view.lastLines(8)), !codexRelaunched.contains(id) {
                     codexRelaunched.insert(id)
-                    start(id)
+                    // In the background: the session the user is in keeps the window.
+                    launch(id)
                 }
             }
             return
@@ -971,9 +1003,6 @@ final class Store: ObservableObject {
         return found
     }
 
-    /// The transcript of the session's Claude Code conversation. The tab's own session id first;
-    /// else the id of the `claude` running in the terminal, which Claude Code records per process in
-    /// ~/.claude/sessions/<pid>.json. That covers a `claude` typed into a shell, or `claude --continue`.
     /// The ~/.claude/projects folder for the session's working directory, where its transcript
     /// and subagent folders appear. nil for a session without a folder.
     func claudeProjectFolderURL(for id: UUID) -> URL? {
@@ -984,28 +1013,145 @@ final class Store: ObservableObject {
         return URL(fileURLWithPath: NSHomeDirectory() + "/.claude/projects/" + Self.claudeProjectFolder(for: folder))
     }
 
+    /// The transcript of the session's Claude Code conversation. The `claude` running in the
+    /// terminal first (see `liveClaudeSessions`): that follows a /clear, a `claude` typed into a
+    /// shell, or `claude --continue`. Else the tab's own id.
     func claudeTranscriptURL(for id: UUID) -> URL? {
         guard let tab = tab(id) else { return nil }
-        if let url = Self.claudeTranscriptURL(tab.claudeSessionID.uuidString.lowercased()) { return url }
-        guard let view = terminals[id], !(runtime[id]?.exited ?? true) else { return nil }
-        let sessions = NSHomeDirectory() + "/.claude/sessions"
-        for pid in Self.descendants(of: view.process.shellPid) {
-            guard let data = FileManager.default.contents(atPath: "\(sessions)/\(pid).json"),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let session = object["sessionId"] as? String else { continue }
-            if let url = Self.claudeTranscriptURL(session.lowercased()) { return url }
-        }
-        return nil
+        return Self.claudeTranscriptURL(pinned: tab.claudeSessionID.uuidString.lowercased(), live: liveClaudeSessions(for: id),
+                                        lookup: Self.claudeTranscriptURL)
     }
 
-    /// Starts the selected provider in an idle shell or resumes its exact saved chat.
+    /// The conversation whose subagents the session lists: the one its `claude` is on, as for the
+    /// transcript, else the session's own, in its project folder.
+    func claudeConversation(for id: UUID) -> (session: String, project: URL?) {
+        Self.claudeConversation(pinned: tab(id)?.claudeSessionID.uuidString.lowercased() ?? "", live: liveClaudeSessions(for: id),
+                                project: claudeProjectFolderURL(for: id), lookup: Self.claudeTranscriptURL)
+    }
+
+    /// A live conversation with a transcript, in the folder that transcript is in; else the
+    /// session's own id in its project folder.
+    nonisolated static func claudeConversation(pinned: String, live: [String], project: URL?,
+                                               lookup: (String) -> URL?) -> (session: String, project: URL?) {
+        for session in live where session != pinned {
+            if let url = lookup(session) { return (session, url.deletingLastPathComponent()) }
+        }
+        return (pinned, project)
+    }
+
+    /// The conversations the `claude` processes in the session's terminal are on. Claude Code
+    /// records each in <config>/sessions/<pid>.json and keeps it current through /clear and
+    /// /resume. <config> is the process's CLAUDE_CONFIG_DIR when it runs with one, else ~/.claude.
+    func liveClaudeSessions(for id: UUID) -> [String] {
+        guard let view = terminals[id], !(runtime[id]?.exited ?? true) else { return [] }
+        let home = NSHomeDirectory()
+        return Self.descendants(of: view.process.shellPid).compactMap { pid in
+            Self.claudeSessionID(pidFile: Self.claudePidFile(pid, configDirectory: claudeConfigDirectory(of: pid), home: home))
+        }
+    }
+
+    /// The CLAUDE_CONFIG_DIR each process was started with, "" for none, by pid and start time:
+    /// read once per process, since the sessions are looked up many times a minute.
+    private var claudeConfigDirectories: [String: String] = [:]
+
+    private func claudeConfigDirectory(of pid: pid_t) -> String {
+        guard let started = Self.startTime(of: pid) else { return "" }
+        let key = "\(pid)@\(started)"
+        if let known = claudeConfigDirectories[key] { return known }
+        // A build starts thousands of processes that are gone in a moment, and each read takes
+        // a megabyte of buffer: only a process that has stayed a few seconds is asked. `claude`
+        // has, by the time its conversation matters; until then it is looked for in ~/.claude.
+        guard let since = Double(started), Date().timeIntervalSince1970 - since > 3 else { return "" }
+        if claudeConfigDirectories.count > 512 { claudeConfigDirectories.removeAll() }
+        let directory = Self.environment(of: pid)["CLAUDE_CONFIG_DIR"] ?? ""
+        claudeConfigDirectories[key] = directory
+        return directory
+    }
+
+    /// When the process started, which tells a pid's process from a later one with the same pid.
+    private static func startTime(of pid: pid_t) -> String? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let start = info.kp_proc.p_starttime
+        return "\(start.tv_sec).\(start.tv_usec)"
+    }
+
+    /// Where Claude Code records the conversation of the process `pid`.
+    nonisolated static func claudePidFile(_ pid: pid_t, configDirectory: String?, home: String) -> String {
+        let config = configDirectory.flatMap { $0.isEmpty ? nil : ($0 as NSString).expandingTildeInPath } ?? home + "/.claude"
+        return "\(config)/sessions/\(pid).json"
+    }
+
+    /// The session id in a Claude Code process record.
+    nonisolated static func claudeSessionID(pidFile path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        // The id becomes part of a file path, and the record is whatever a process in the
+        // session wrote: only a real session id is taken.
+        guard let id = object["sessionId"] as? String, UUID(uuidString: id) != nil else { return nil }
+        return id.lowercased()
+    }
+
+    /// The environment one of the user's own processes was started with.
+    private static func environment(of pid: pid_t) -> [String: String] {
+        var argmax: Int32 = 0
+        var length = MemoryLayout<Int32>.size
+        var limit: [Int32] = [CTL_KERN, KERN_ARGMAX]
+        guard sysctl(&limit, 2, &argmax, &length, nil, 0) == 0, argmax > 0 else { return [:] }
+        var bytes = [UInt8](repeating: 0, count: Int(argmax))
+        var size = bytes.count
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        guard sysctl(&mib, 3, &bytes, &size, nil, 0) == 0 else { return [:] }
+        return processArguments(Array(bytes.prefix(size))).environment
+    }
+
+    /// Reads KERN_PROCARGS2: the argument count, the executable's path and the NULs after it,
+    /// the arguments, then the environment up to an empty string.
+    nonisolated static func processArguments(_ bytes: [UInt8]) -> (arguments: [String], environment: [String: String]) {
+        guard bytes.count >= 4 else { return ([], [:]) }
+        let argc = Int(bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
+        var index = 4
+        func next() -> String? {
+            guard index < bytes.count else { return nil }
+            let start = index
+            while index < bytes.count, bytes[index] != 0 { index += 1 }
+            defer { index += 1 }
+            return String(decoding: bytes[start..<index], as: UTF8.self)
+        }
+        _ = next()
+        while index < bytes.count, bytes[index] == 0 { index += 1 }
+        var arguments: [String] = []
+        while arguments.count < argc, let argument = next() { arguments.append(argument) }
+        var environment: [String: String] = [:]
+        while let entry = next(), !entry.isEmpty {
+            guard let equals = entry.firstIndex(of: "=") else { continue }
+            environment[String(entry[..<equals])] = String(entry[entry.index(after: equals)...])
+        }
+        return (arguments, environment)
+    }
+
+    /// The tab's own conversation, unless the running `claude` is on another one with a transcript.
+    static func claudeTranscriptURL(pinned: String, live: [String], lookup: (String) -> URL?) -> URL? {
+        for session in live { if let url = lookup(session) { return url } }
+        return lookup(pinned)
+    }
+
+    /// ▶: brings the session forward, so what it starts is what you're looking at, and starts it.
     func start(_ id: UUID) {
+        guard location(of: id) != nil, pendingCommands[id] == nil else { return }
+        selectedTabID = id
+        if let view = terminals[id] { view.window?.makeFirstResponder(view) }
+        launch(id)
+    }
+
+    /// Starts the selected provider in an idle shell or resumes its exact saved chat, leaving
+    /// the selection alone.
+    private func launch(_ id: UUID) {
         // Claude Code updates itself in place: a start is a good moment to learn its new models.
         ClaudeModels.shared.refresh()
         guard let loc = location(of: id), pendingCommands[id] == nil else { return }
-        // ▶ brings the session forward; what it starts should be what you're looking at.
-        selectedTabID = id
-        if let view = terminals[id] { view.window?.makeFirstResponder(view) }
         // ▶ in a plain shell turns it into an agent session, the one chosen in Settings.
         if groups[loc.group].tabs[loc.tab].resolvedProvider(in: groups[loc.group]) == .shell {
             let agent: SessionProvider = UserDefaults.standard.string(forKey: Prefs.playAgent) == "codex" ? .codex : .claude
@@ -1047,8 +1193,11 @@ final class Store: ObservableObject {
             return
         }
         let session = tab.claudeSessionID.uuidString.lowercased()
-        let command = startupCommand(tab: tab, group: groups[loc.group]) ?? "claude --session-id \(session)"
+        let command = startupCommand(tab: tab, group: groups[loc.group]) ?? Self.bypassIfEnabled("claude --session-id \(session)")
         if let view = terminals[id], !(runtime[id]?.exited ?? true) {
+            // Asked now, not remembered: the flag is last set while the login shell was still
+            // running its start-up helpers, and nothing refreshes it once the shell is idle.
+            refreshBusy(id)
             guard !(runtime[id]?.busy ?? false) else { return }
             view.send(txt: command + "\n")
         } else {
@@ -1078,7 +1227,13 @@ final class Store: ObservableObject {
         if let effort = tab.effort ?? group.effort, !effort.isEmpty, effort != "default", effort != "auto", !raw.contains("--effort") {
             command += " --effort \(effort)"
         }
-        return command
+        if tab.skipsPermissions(in: group) { command += " --dangerously-skip-permissions" }
+        return Self.bypassIfEnabled(command)
+    }
+
+    /// Adds bypass permissions mode to a Claude Code command when Settings ask for it.
+    static func bypassIfEnabled(_ command: String) -> String {
+        UserDefaults.standard.bool(forKey: Prefs.bypassPermissions) ? SessionProvider.withBypassPermissions(command) : command
     }
 
     /// Codex takes the project's model and effort as config overrides on its command line.
@@ -1144,7 +1299,7 @@ final class Store: ObservableObject {
 
     /// A project's folder may be typed as "~/app" or "/Users/me/app/"; Finder and agents
     /// report "/Users/me/app".
-    static func samePath(_ directory: String?, _ path: String) -> Bool {
+    nonisolated static func samePath(_ directory: String?, _ path: String) -> Bool {
         func normalized(_ p: String) -> String { ((p as NSString).expandingTildeInPath as NSString).standardizingPath }
         return directory.map(normalized) == normalized(path)
     }
@@ -1540,6 +1695,7 @@ final class Store: ObservableObject {
         cliChildren[id] = nil
         for key in cliChildren.keys { cliChildren[key]?.remove(id) }
         Notifier.shared.clear(tabID: id)
+        Changes.shared.forgetViewed(tab: id)
         browsers.removeValue(forKey: id)?.close()
         if openAgent?.tabID == id { openAgent = nil }
         if openCodexAgent?.tabID == id { openCodexAgent = nil }
@@ -1866,6 +2022,14 @@ final class Store: ObservableObject {
         makeTerminal(tab: group.tabs[0], group: group)
         selectedTabID = group.tabs[0].id
         if folder == nil { renamingID = group.id }
+    }
+
+    /// Projects brought over from another app. Their sessions stay stopped, as restored ones do,
+    /// until selected or played: a terminal for each of dozens of projects at once isn't wanted.
+    func importGroups(_ new: [TabGroup]) {
+        // Before the groups are published, so a view looking at a session finds it stopped.
+        for tab in new.flatMap(\.tabs) { runtime[tab.id] = TabRuntime(exited: true) }
+        groups.append(contentsOf: new)
     }
 
     /// Asks for the project's folder when it has none; false when the user cancelled.

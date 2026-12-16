@@ -53,9 +53,11 @@ struct TranscriptPanel: View {
     @AppStorage(Prefs.transcriptDensity) private var transcriptDensity = "comfortable"
     @AppStorage(Prefs.transcriptBubbles) private var transcriptBubbles = "tinted"
     @AppStorage(Prefs.transcriptTimestamps) private var transcriptTimestamps = true
+    @AppStorage(Prefs.colorBlindPalette) private var colorBlindPalette = false
     private var style: TranscriptStyle {
         TranscriptStyle(accent: accentChoice, font: transcriptFont, size: transcriptSize, width: transcriptWidth,
-                        density: transcriptDensity, bubbles: transcriptBubbles, timestamps: transcriptTimestamps, layout: transcriptLayout)
+                        density: transcriptDensity, bubbles: transcriptBubbles, timestamps: transcriptTimestamps, layout: transcriptLayout,
+                        colorBlind: colorBlindPalette)
     }
     @AppStorage(Prefs.transcriptLayout) private var transcriptLayout = "cards"
     /// Whether the project is a git repository, checked once per folder rather than on every redraw.
@@ -264,7 +266,9 @@ struct TranscriptPanel: View {
         } else if runtime.awaitsPermission || codex.approval(for: tabID) != nil {
             PermissionCard(tabID: tabID, provider: provider, pending: pending)
         } else if provider == .claude, !runtime.exited, runtime.busy {
-            ScreenPromptCard(tabID: tabID, starting: runtime.statusState == nil)
+            // Starting only once a prompt was sent and waits for it: a stopped session's shell
+            // is no start, whatever its screen shows.
+            ScreenPromptCard(tabID: tabID, starting: runtime.statusState == nil && !starting.isEmpty)
         }
     }
 
@@ -389,18 +393,21 @@ struct TranscriptPanel: View {
                 store.previewRequest = raw.hasPrefix("/") || raw.hasPrefix("~") ? raw : folder + "/" + raw
                 return
             }
-            let path = raw.hasPrefix("/") || raw.hasPrefix("~") ? (raw as NSString).expandingTildeInPath
-                : (baseDirectory as NSString).appendingPathComponent(raw)
-            if FileManager.default.fileExists(atPath: path) { store.preview(path) }
+            if let path = locate(raw) { store.preview(path) } else { sendNotice = "Couldn't find \(raw) in this project." }
         case "agent":
             if let id = message["id"] as? String, let agent = agents.agents[tabID]?.first(where: { $0.id == id }) {
                 store.openAgentTranscript(agent, in: tabID)
             }
+        // The page draws what agents and tools wrote, so what it asks for is checked against
+        // what omux put on it: a message from it is a request, not the user's word.
         case "send":
-            if let text = message["text"] as? String { send(text) }
+            // "Send again" on one of the user's own prompts: nothing else is sent as theirs.
+            if let text = message["text"] as? String, model.blocks.contains(where: { $0.kind == .user && $0.text == text }) { send(text) }
         case "manage":
-            // The real command, which opens the agent's dialog on the terminal.
+            // The real command, which opens the agent's dialog on the terminal: the one an
+            // overview on the page carries, and no other.
             if let command = message["command"] as? String, command.hasPrefix("/"), !command.contains(" "),
+               model.blocks.contains(where: { $0.info?.command == command }),
                store.sendText(command, to: tabID, submit: true) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { TerminalPeek.shared.show(tabID, store: store, automatic: true) }
             }
@@ -428,7 +435,9 @@ struct TranscriptPanel: View {
     /// uninstall a plugin, add or remove a permission rule. Through the agent's own command line
     /// or its settings files, then the overview is redrawn.
     private func configure(_ message: [String: Any]) {
-        guard let action = message["action"] as? String, let blockID = message["block"] as? Int else { return }
+        guard let action = message["action"] as? String, let blockID = message["block"] as? Int,
+              let shown = model.blocks.first(where: { $0.id == blockID && $0.kind == .info })?.info,
+              Self.offers(shown, action: action, message: message) else { return }
         if action == "machines-open" {
             UserDefaults.standard.set(SettingsView.Pane.machines.rawValue, forKey: SettingsView.paneKey)
             openSettings()
@@ -450,6 +459,17 @@ struct TranscriptPanel: View {
             guard AgentConfig.validName(name), !target.isEmpty, ["stdio", "http", "sse"].contains(transport) else {
                 model.note("Add server: a name of letters, digits, dots and dashes, and a command or URL, are needed"); return
             }
+            // Asked in omux's own window, which the page can't draw on or click: a server is a
+            // command that runs every time the agent starts, so nothing on the page adds one alone.
+            let question = Self.addServerQuestion(name: name, transport: transport, target: target, scope: scope, agent: tool == "codex" ? "Codex" : "Claude Code")
+            let alert = NSAlert()
+            alert.messageText = question.title
+            alert.informativeText = question.detail
+            alert.addButton(withTitle: "Add Server")
+            alert.addButton(withTitle: "Cancel")
+            // Return doesn't add it: the choice has to be made.
+            alert.buttons.first?.keyEquivalent = ""
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
             let words = target.split(separator: " ").map(String.init)
             if tool == "codex" {
                 work = { await AgentConfig.run(transport == "stdio" ? ["mcp", "add", name, "--"] + words : ["mcp", "add", name, "--url", target], tool: "codex") }
@@ -544,6 +564,40 @@ struct TranscriptPanel: View {
             let firstLine = output.split(separator: "\n").first.map(String.init) ?? (ok ? "Done" : "Failed")
             model.note((ok ? "" : "Failed: ") + (firstLine.count > 200 ? String(firstLine.prefix(200)) + "…" : firstLine))
             refresh(overviewKind, block: blockID, project: project)
+        }
+    }
+
+    /// What is asked before an MCP server is added: the command or address in full, as it will
+    /// be stored, so what is agreed to is what runs.
+    static func addServerQuestion(name: String, transport: String, target: String, scope: String, agent: String) -> (title: String, detail: String) {
+        let place = ["user": "for all your projects", "local": "for this project, on this Mac only", "project": "in this project's .mcp.json, shared with the project"][scope] ?? "for all your projects"
+        if transport == "stdio" {
+            return ("Add the MCP server “\(name)”?",
+                    "\(agent) will run this command each time it starts, \(place):\n\n\(target)\n\nOnly add a command you know.")
+        }
+        return ("Add the MCP server “\(name)”?",
+                "\(agent) will connect to this address (\(transport)) each time it starts, \(place):\n\n\(target)\n\nOnly add a server you trust.")
+    }
+
+    /// Whether an overview omux drew offers `action`: through its add form, its extra button, or
+    /// a button on the row the message names. These actions add MCP servers, which are commands
+    /// that run, and change what an agent may do without asking, so the page can only ask for
+    /// what was put on it. Markup that got onto the page some other way names an overview that
+    /// isn't there, or a row it doesn't have.
+    static func offers(_ overview: AgentConfig.Overview, action: String, message: [String: Any]) -> Bool {
+        switch action {
+        case "mcp-add": return overview.form == "mcp"
+        case "perm-add": return overview.form == "permission"
+        case "machines-open", "mcp-import": return overview.actionID == action
+        default: break
+        }
+        // A row's button: "mcp-remove" is "remove" on a row of the servers' overview.
+        let verb = action.split(separator: "-", maxSplits: 1).last.map(String.init) ?? action
+        let arg = message["arg"] as? String ?? ""
+        return overview.rows.contains { row in
+            guard row.actions.contains(verb), row.arg == arg else { return false }
+            if action.hasPrefix("perm-") { return row.name == message["kind"] as? String && row.detail == message["rule"] as? String }
+            return row.name == message["name"] as? String
         }
     }
 
@@ -672,6 +726,32 @@ struct TranscriptPanel: View {
 
     private var projectDirectory: String {
         store.tab(tabID)?.directory.map { ($0 as NSString).expandingTildeInPath } ?? store.runtime[tabID]?.cwd ?? NSHomeDirectory()
+    }
+
+    /// The file a path in the conversation means. A full path is taken as it is. A partial one,
+    /// like "Store/notes.txt", is looked for under the folder the session is in and the
+    /// project's folder, then among the files the agent wrote in this conversation, then
+    /// anywhere in the project: agents often name a file from a folder that isn't the session's.
+    private func locate(_ raw: String) -> String? {
+        let files = FileManager.default
+        if raw.hasPrefix("/") || raw.hasPrefix("~") {
+            let path = (raw as NSString).expandingTildeInPath
+            return files.fileExists(atPath: path) ? path : nil
+        }
+        let project = store.group(containing: tabID)?.directory.map { ($0 as NSString).expandingTildeInPath }
+        for root in [baseDirectory, projectDirectory, project].compactMap({ $0 }) {
+            let path = ((root as NSString).appendingPathComponent(raw) as NSString).standardizingPath
+            if files.fileExists(atPath: path) { return path }
+        }
+        let tail = "/" + (raw.hasPrefix("./") ? String(raw.dropFirst(2)) : raw)
+        guard !tail.contains("/../") else { return nil }
+        if let written = model.filesTouched.filter({ $0.hasSuffix(tail) && files.fileExists(atPath: $0) }).min(by: { $0.count < $1.count }) {
+            return written
+        }
+        for root in [projectDirectory, project].compactMap({ $0 }) {
+            if let found = FileIndex.shared(for: root).first(endingWith: tail) { return found }
+        }
+        return nil
     }
 
     private var baseDirectory: String {
@@ -812,6 +892,9 @@ struct TranscriptPanel: View {
             var sawAgent = false
             // How long Claude Code's own prompt box has been on screen without a status report.
             var promptShown = 0
+            // Half-seconds with no agent in the shell and none on its way, and whether the
+            // start has been asked for a second time.
+            var idle = 0, retried = false
             for _ in 0..<240 {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let rt = store.runtime[tabID], !rt.exited else { continue }
@@ -846,6 +929,10 @@ struct TranscriptPanel: View {
                 }
                 let running = store.shellRunsAgent(tabID)
                 if running { sawAgent = true; continue }
+                // Nothing came up in the shell: the start was turned away, by a shell still
+                // busy with its own start-up. Asked once more, now that it has settled.
+                idle = sawAgent || store.isStarting(tabID) ? 0 : idle + 1
+                if idle == 6, !retried { retried = true; store.start(tabID); continue }
                 guard sawAgent, !store.isStarting(tabID) else { continue }
                 // The agent came and went. omux starts Codex again after its self-update;
                 // anything else is for the user to see in the terminal.

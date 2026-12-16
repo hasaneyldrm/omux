@@ -1,8 +1,18 @@
-# omux
+<h1 align="center">omux</h1>
 
-**The native agentic development platform for the Mac: a small Swift terminal that runs fleets of Claude Code and Codex sessions.**
+<h3 align="center">The native agentic development platform for the Mac.</h3>
 
-Written in Swift on SwiftTerm, no Electron, launches instantly. omux keeps many [Claude Code](https://claude.com/claude-code) and [Codex](https://developers.openai.com/codex/cli) sessions in one window, shows you which one needs you, lets you answer from the sidebar, and gives each session its own branch.
+<p align="center">A small Swift terminal that runs fleets of Claude Code and Codex sessions.<br>
+Written in Swift on SwiftTerm, no Electron, launches instantly.</p>
+
+<p align="center">
+  <a href="https://github.com/onurozcan/omux/releases/latest"><img src="https://img.shields.io/github/v/release/onurozcan/omux" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-blue" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-native-black" alt="Apple Silicon">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/onurozcan/omux" alt="MIT licence"></a>
+</p>
+
+omux keeps many [Claude Code](https://claude.com/claude-code) and [Codex](https://developers.openai.com/codex/cli) sessions in one window, shows you which one needs you, lets you answer from the sidebar, and gives each session its own branch.
 
 ![omux with the project rail, one project's sessions, a Claude Code conversation in turn cards, and the Changes panel showing a diff](docs/hero.png)
 
@@ -54,10 +64,10 @@ omux turns that into a dashboard.
 | **Conversations that resume** | Each Claude Code session keeps its session ID and each Codex session its thread, so Restart and relaunch reopen the exact conversation. |
 | **Live status** | Working, needs you or done, per session. The Dock badge counts sessions waiting on you, and a notification brings you to the right one. |
 | **Allow or deny from the sidebar** | Claude Code tool permissions and Codex approvals answered without switching sessions. Deny lets you tell the agent what to do instead. |
-| **Panes** | Sessions of a project arranged in the window: a shell beside or below from a session's menu, or drag from the sidebar onto an edge; resize, move, maximize. One message box under them all writes to the active pane. One arrangement per project, saved. |
+| **Panes** | Sessions of a project arranged in the window: a shell beside or below from a session's menu (⌘D, ⇧⌘D), or drag from the sidebar onto an edge; resize, move, maximize, and ⌥⌘ with an arrow to go to the next pane. One message box under them all writes to the active pane. One arrangement per project, saved. |
 | **The `omux` command** | Programs in a session can list the project's sessions, read their screens, and start sessions of their own to send text to. Scoped to the project, children only, every action shown as a banner. [docs/cli.md](docs/cli.md) |
 | **Subagents** | Every subagent of Claude Code or Codex listed with its current tool. Click one to read its transcript. |
-| **Project defaults** | Each project can choose Terminal or Transcript for its sessions, and the model and effort new sessions start with. |
+| **Project defaults** | Each project can choose Terminal or Transcript for its sessions, and the model and effort new sessions start with. A project can also start Claude Code without permission prompts (`--dangerously-skip-permissions`), off by default. |
 | **Worktree sessions** (⌥⌘T) | A session on its own branch and folder, so parallel agents never touch each other's files. A per-project setup command runs first, like `cp "$OMUX_REPO/.env" . && npm install`. |
 | **Pull request status** | With the [GitHub CLI](https://cli.github.com): checks, reviews and merges next to the session. Failing checks' logs sent to the agent in one click. Merged pull requests offer to clean up the worktree. |
 | **Changes** (⌥⌘2) | The session's diff against its base branch. Click a line to leave a note, then send all notes to the agent in one message. |
@@ -107,10 +117,15 @@ Beta builds, distribution builds and tests are in [docs/building.md](docs/buildi
 | Rename / edit session | ⌘R / ⌘I |
 | Restart session | ⇧⌘R |
 | Interrupt (Ctrl-C) | ⇧⌘. |
+| Clear terminal and its scrollback | ⇧⌘K |
+| Delete to line start / line start / line end (terminal) | ⌘⌫ / ⌘← / ⌘→ |
+| Find in terminal / next / previous | ⌘F / ⌘G / ⇧⌘G |
 | Start or continue the session | ⇧⌘↩ |
 | Jump to session | ⌘K |
 | Next / previous session | ⇧⌘] / ⇧⌘[ |
 | Session 1–9 in the current project | ⌘1 … ⌘9 |
+| New shell to the right / below | ⌘D / ⇧⌘D |
+| Pane to the left / right / above / below | ⌥⌘← / ⌥⌘→ / ⌥⌘↑ / ⌥⌘↓ |
 | Right panel / Files / Changes / Browser | ⌥⌘F / ⌥⌘1 / ⌥⌘2 / ⌥⌘3 |
 | Terminal font bigger / smaller / default | ⌘+ or ⌘= / ⌘− / ⌘0 |
 

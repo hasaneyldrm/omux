@@ -44,6 +44,21 @@ final class SessionProviderTests: XCTestCase {
         XCTAssertEqual(restored.tabs[0].codexThreadID, tab.codexThreadID)
     }
 
+    func testSkipPermissionsIsForClaudeAndYieldsToTheCommandsOwnMode() throws {
+        var group = TabGroup(name: "P")
+        var tab = TabItem(name: "S")
+        XCTAssertFalse(tab.skipsPermissions(in: group))
+        group.skipPermissions = true
+        XCTAssertTrue(tab.skipsPermissions(in: group))
+        tab.command = "claude --permission-mode plan"
+        XCTAssertFalse(tab.skipsPermissions(in: group))
+        tab.command = "codex"
+        XCTAssertFalse(tab.skipsPermissions(in: group))
+        let saved = try JSONDecoder().decode(TabGroup.self, from: JSONEncoder().encode(group))
+        XCTAssertTrue(saved.skipPermissions)
+        XCTAssertFalse(try JSONDecoder().decode(TabGroup.self, from: Data(#"{"name":"Old"}"#.utf8)).skipPermissions)
+    }
+
     func testCustomCommandsRemainCustom() {
         for command in ["env codex", "codex exec task", "npm run dev", "/path/to/wrapper"] {
             XCTAssertEqual(SessionProvider.infer(command: command), .custom)
@@ -94,5 +109,37 @@ final class SessionProviderTests: XCTestCase {
                        "claude --resume \(id.uuidString.lowercased())")
         // Flags the user wrote win.
         XCTAssertEqual(SessionProvider.claudeCommand("claude -c", sessionID: id, conversationExists: false, continueLatest: true), "claude -c")
+    }
+
+    func testBypassPermissionsIsAddedToClaudeOnly() {
+        XCTAssertEqual(SessionProvider.withBypassPermissions("claude --session-id abc"), "claude --session-id abc --permission-mode bypassPermissions")
+        XCTAssertEqual(SessionProvider.withBypassPermissions("claude"), "claude --permission-mode bypassPermissions")
+        XCTAssertEqual(SessionProvider.withBypassPermissions("codex"), "codex")
+        XCTAssertEqual(SessionProvider.withBypassPermissions("claudette --x"), "claudette --x")
+    }
+
+    func testBypassPermissionsKeepsACommandsOwnMode() {
+        XCTAssertEqual(SessionProvider.withBypassPermissions("claude --permission-mode plan"), "claude --permission-mode plan")
+        XCTAssertEqual(SessionProvider.withBypassPermissions("claude --permission-mode=plan"), "claude --permission-mode=plan")
+        XCTAssertEqual(SessionProvider.withBypassPermissions("claude --dangerously-skip-permissions"), "claude --dangerously-skip-permissions")
+    }
+
+    func testIconsAPageDeclaresComeLargestFirst() {
+        let html = """
+        <link rel="stylesheet" href="/a.css"><link rel="icon" href="/favicon.ico">
+        <link rel='icon' type="image/png" sizes="96x96" href="img/icon-96.png">
+        <LINK REL="apple-touch-icon" HREF="https://cdn.example.com/touch.png">
+        <link rel="mask-icon" href="/mask.svg"><link rel="icon" href="data:image/png;base64,AAAA">
+        """
+        let urls = ProjectIcons.declared(in: html, base: URL(string: "https://example.com/docs/")!).map(\.absoluteString)
+        XCTAssertEqual(urls, ["https://cdn.example.com/touch.png", "https://example.com/docs/img/icon-96.png", "https://example.com/favicon.ico"])
+    }
+
+    func testProjectIconSurvivesTheWorkspaceRoundTrip() throws {
+        var group = TabGroup(name: "Project")
+        group.icon = "abc.png"
+        let back = try JSONDecoder().decode(TabGroup.self, from: JSONEncoder().encode(group))
+        XCTAssertEqual(back.icon, "abc.png")
+        XCTAssertNil(try JSONDecoder().decode(TabGroup.self, from: Data(#"{"name":"Old"}"#.utf8)).icon)
     }
 }

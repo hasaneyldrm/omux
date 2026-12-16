@@ -30,6 +30,15 @@ final class TranscriptTests: XCTestCase {
         watching.cancel()
     }
 
+    /// omux pins the session id it starts Claude Code with, and /clear keeps that file on disk, so
+    /// the pinned transcript kept winning and the panel stayed on the cleared conversation.
+    func testTheRunningClaudesConversationWinsOverThePinnedOne() {
+        let files = ["pinned": URL(fileURLWithPath: "/p.jsonl"), "live": URL(fileURLWithPath: "/l.jsonl")]
+        XCTAssertEqual(Store.claudeTranscriptURL(pinned: "pinned", live: ["live"], lookup: { files[$0] }), files["live"])
+        XCTAssertEqual(Store.claudeTranscriptURL(pinned: "pinned", live: ["unwritten"], lookup: { files[$0] }), files["pinned"])
+        XCTAssertEqual(Store.claudeTranscriptURL(pinned: "pinned", live: [], lookup: { files[$0] }), files["pinned"])
+    }
+
     /// Claude Code wraps a pasted prompt in a tag in its queue records. Read as an injected
     /// record and dropped, the prompt stayed "Queued" after the agent had taken it mid-turn.
     func testAPastedPromptLeavesTheQueueWhenTakenMidTurn() {
@@ -227,13 +236,18 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(overview.kind, "mcp")
     }
 
-    func testImagePathsInPromptsBecomeThumbnails() throws {
+    private func pngFile() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("omux-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appendingPathComponent("shot one.png")
         let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { rect in NSColor.red.setFill(); rect.fill(); return true }
         let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
         try png.write(to: file)
+        return file
+    }
+
+    func testImagePathsInPromptsBecomeThumbnails() throws {
+        let file = try pngFile()
         let m = model()
         m.ingest([object(#"{"type":"user","message":{"role":"user","content":"why this? \"\#(file.path)\" /nonexistent/x.png and done"}}"#)])
         XCTAssertEqual(m.blocks.first?.text, "why this? /nonexistent/x.png and done")
@@ -246,6 +260,148 @@ final class TranscriptTests: XCTestCase {
         e.ingest([object(#"{"type":"user","message":{"role":"user","content":"look \\\"\#(file.path)\\\""}}"#)])
         XCTAssertEqual(e.blocks.count, 1)
         XCTAssertNil(e.blocks.first?.pending)
+    }
+
+    /// Making a thumbnail held the main thread for a good part of a second per screenshot: the
+    /// echo shows its text at once, and its images fill into the same bubble once they're made,
+    /// after whatever arrived meanwhile.
+    func testAnEchoShowsItsTextAtOnceAndItsImagesAfter() async throws {
+        let file = try pngFile()
+        let m = claude()
+        m.echo("look \"\(file.path)\"", queued: false)
+        XCTAssertEqual(m.blocks.first?.text, "look")
+        XCTAssertEqual(m.blocks.first?.images, [])
+        m.echo("and another", queued: true)
+        for _ in 0..<300 where m.blocks[0].images.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(m.blocks.map(\.id), [0, 1])
+        XCTAssertEqual(m.blocks[0].images.count, 1)
+        XCTAssertTrue(m.blocks[0].images.first?.hasPrefix("data:image/jpeg;base64,") == true)
+        XCTAssertEqual(m.blocks[1].images, [])
+        // Once the agent's record has taken the echo, its images are the record's: the record
+        // lands before the decode can, and the decode is awaited before looking.
+        let r = claude()
+        r.echo("look \"\(file.path)\"", queued: false)
+        r.ingest([prompt("look")])
+        await r.thumbnailWork?.value
+        XCTAssertNil(r.blocks[0].pending)
+        XCTAssertEqual(r.blocks[0].images, [])
+        r.echo("again \"\(file.path)\"", queued: false)
+        await r.thumbnailWork?.value
+        XCTAssertEqual(r.blocks[1].images.count, 1)
+    }
+
+    /// A queued prompt handed to the agent mid-turn has no record coming: absorbed before its
+    /// thumbnails are made, it still gets them.
+    func testAnAbsorbedEchoKeepsItsImages() async throws {
+        let file = try pngFile()
+        let m = claude()
+        m.echo("look \"\(file.path)\"", queued: true)
+        m.ingest([queue("enqueue", "look"), queue("remove", "look", reason: "absorbed_mid_turn")])
+        XCTAssertNil(m.blocks[0].pending)
+        for _ in 0..<300 where m.blocks[0].images.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(m.blocks[0].images.count, 1)
+    }
+
+    /// A Codex thread whose items the test sets.
+    private final class FakeCodex: CodexThreads {
+        var items: [[String: Any]] = []
+        var handler: ((CodexTranscriptEvent) -> Void)?
+        /// How many times the transcript has read the thread.
+        var reads = 0
+        func listen(_ tabID: UUID, _ handler: ((CodexTranscriptEvent) -> Void)?) { self.handler = handler }
+        func transcriptItems(threadID: String, tabID: UUID) async throws -> [[String: Any]] { reads += 1; return items }
+    }
+
+    private func codexItem(_ type: String, _ text: String) -> [String: Any] {
+        type == "userMessage" ? ["type": type, "content": [["text": text]]] : ["type": type, "text": text]
+    }
+
+    /// Sends the thread's event to the transcript and waits for the read it starts.
+    private func read(_ codex: FakeCodex, _ event: CodexTranscriptEvent = .turn(completed: false)) async throws {
+        let reads = codex.reads
+        codex.handler?(event)
+        for _ in 0..<300 where codex.reads == reads { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    /// A Codex read rebuilds every block from the thread's items, and a rebuilt block starts at
+    /// revision 0. A block that had changed once kept its higher revision, so the rebuilt copy
+    /// never compared equal to it again: every later read re-encoded the block and the page
+    /// redrew it. Only the blocks whose items changed move now.
+    func testACodexReadRedrawsOnlyTheBlocksWhoseItemsChanged() async throws {
+        let codex = FakeCodex()
+        var command: [String: Any] = ["type": "commandExecution", "id": "c1", "command": "swift test", "status": "inProgress"]
+        codex.items = [codexItem("userMessage", "run the tests"), command]
+        let m = SessionTranscript(tabID: UUID(), provider: .codex, claudeFile: { nil }, codexThread: { "t" }, codex: codex)
+        for _ in 0..<300 where m.blocks.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(m.blocks.map(\.rev), [0, 0])
+
+        // The command finishes: its block changes, once.
+        command["status"] = "completed"
+        command["exitCode"] = 0
+        command["aggregatedOutput"] = "All tests passed"
+        codex.items[1] = command
+        try await read(codex, .item(id: "c1", type: "commandExecution", completed: true))
+        XCTAssertEqual(m.blocks[1].tools.first?.result, "Done")
+        XCTAssertEqual(m.blocks.map(\.rev), [0, 1])
+
+        // Reads that bring nothing new change nothing.
+        let settled = m.version
+        for _ in 0..<3 { try await read(codex) }
+        XCTAssertEqual(m.blocks.map(\.rev), [0, 1])
+        XCTAssertEqual(m.version, settled)
+        XCTAssertNil(m.delta(since: settled), "the page has nothing to redraw")
+
+        // A new item is still picked up, and only it is sent.
+        codex.items.append(codexItem("agentMessage", "All green."))
+        try await read(codex, .turn(completed: true))
+        XCTAssertEqual(m.blocks.map(\.rev), [0, 1, 0])
+        let delta = try XCTUnwrap(m.delta(since: settled))
+        XCTAssertTrue(delta.contains("All green."))
+        XCTAssertFalse(delta.contains("swift test"), "the finished command isn't sent again")
+    }
+
+    /// The reply Codex is writing is drawn from its deltas, then replaced by the thread's record
+    /// of it once the item completes. A record that says what the deltas said leaves the block
+    /// as it is, and so do the reads after it.
+    func testAStreamedCodexReplyIsNotRedrawnOnceItsRecordLands() async throws {
+        let codex = FakeCodex()
+        codex.items = [codexItem("userMessage", "hi")]
+        let m = SessionTranscript(tabID: UUID(), provider: .codex, claudeFile: { nil }, codexThread: { "t" }, codex: codex)
+        for _ in 0..<300 where m.blocks.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        codex.handler?(.delta(item: "m1", text: "Hello"))
+        codex.handler?(.delta(item: "m1", text: ", world"))
+        XCTAssertEqual(m.blocks.map(\.text), ["hi", "Hello, world"])
+        let streamed = m.blocks.map(\.rev)
+
+        var reply = codexItem("agentMessage", "Hello, world")
+        reply["id"] = "m1"
+        codex.items.append(reply)
+        let settled = m.version
+        try await read(codex, .item(id: "m1", type: "agentMessage", completed: true))
+        for _ in 0..<3 { try await read(codex) }
+        XCTAssertEqual(m.blocks.map(\.text), ["hi", "Hello, world"])
+        XCTAssertEqual(m.blocks.map(\.rev), streamed)
+        XCTAssertEqual(m.version, settled)
+    }
+
+    /// A Codex read rebuilds the list and moves the echoes it keeps to new places: thumbnails
+    /// still being made follow their echo there, not the item that took its old place.
+    func testCodexEchoThumbnailsFollowTheEchoWhenTheListIsRebuilt() async throws {
+        let file = try pngFile()
+        let codex = FakeCodex()
+        codex.items = [codexItem("userMessage", "hi"), codexItem("agentMessage", "hello")]
+        let m = SessionTranscript(tabID: UUID(), provider: .codex, claudeFile: { nil }, codexThread: { "t" }, codex: codex)
+        for _ in 0..<300 where m.blocks.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        m.echo("plain", queued: false)
+        m.echo("look \"\(file.path)\"", queued: true)
+        // The thread takes the first echo and replies before the thumbnail is made.
+        codex.items += [codexItem("userMessage", "plain"), codexItem("agentMessage", "ok")]
+        codex.handler?(.turn(completed: false))
+        await m.thumbnailWork?.value
+        for _ in 0..<300 where m.blocks.count < 5 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(m.blocks.map(\.text), ["hi", "hello", "plain", "ok", "look"])
+        XCTAssertEqual(m.blocks[4].images.count, 1)
+        XCTAssertEqual(m.blocks[..<4].map(\.images.count), [0, 0, 0, 0])
     }
 
     func testCompactionSummaryFoldsInsteadOfBeingAPrompt() {
@@ -333,6 +489,13 @@ final class TranscriptTests: XCTestCase {
         m.remember("/model opus")
         m.remember("now the tests")
         XCTAssertEqual(m.history, ["fix the build", "now the tests", "/model opus"])
+        // A message sent after the command is the newest: ↑ brings it back first.
+        m.ingest([object(#"{"type":"user","timestamp":"2026-11-04T10:02:00.000Z","message":{"role":"user","content":"ship it"}}"#)])
+        XCTAssertEqual(m.history, ["fix the build", "now the tests", "/model opus", "ship it"])
+        // What a chip sent is taken back out.
+        m.remember("/effort high")
+        m.forget("/effort high")
+        XCTAssertEqual(m.history.last, "ship it")
     }
 
     func testARefusedRestartAsksOmuxToRestartOnlyWhenItJustHappened() {

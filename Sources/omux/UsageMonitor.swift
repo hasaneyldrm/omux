@@ -43,14 +43,24 @@ final class UsageMonitor: ObservableObject {
     /// appeared.
     static let shared = UsageMonitor()
     /// How many views show the limits; polling runs while there is one.
-    private var watchers = 0
+    private var users = 0
     private var lastLoad: Date?
+
+    /// A view that shows the limits came on screen.
+    func retain() {
+        users += 1
+        if users == 1 { start() }
+    }
+
+    /// And left: the last one out stops the timer.
+    func release() {
+        users = max(0, users - 1)
+        if users == 0 { stop() }
+    }
 
     /// Polls at the interval chosen in Settings (seconds); re-arms when it changes. A view
     /// appearing reloads only when the last answer is more than a minute old.
     func start() {
-        watchers += 1
-        guard watchers == 1 else { return }
         let interval = UserDefaults.standard.double(forKey: Prefs.usageInterval)
         schedule(every: interval > 0 ? interval : 300)
         if lastLoad.map({ Date().timeIntervalSince($0) > 60 }) ?? true { refresh() }
@@ -64,8 +74,6 @@ final class UsageMonitor: ObservableObject {
     }
 
     func stop() {
-        watchers = max(0, watchers - 1)
-        guard watchers == 0 else { return }
         timer?.invalidate()
         timer = nil
     }

@@ -22,8 +22,12 @@ struct ProjectRail: View {
     @State private var idleListed = false
     /// The workspace mark a dragged project is over, lit to say it takes the project.
     @State private var dropTarget: String?
+    @ObservedObject private var home = HomeState.shared
+    @AppStorage(Prefs.homeEnabled) private var homeEnabled = true
 
     static let width: CGFloat = 46
+    /// The tiles' margin: with the gutter after the strip, the same on both sides of a tile.
+    static let inset: CGFloat = 11
     static let openWidth: CGFloat = 196
 
     /// Pinned and active projects, in the sidebar's own order.
@@ -54,7 +58,7 @@ struct ProjectRail: View {
     @ViewBuilder private func mark(_ entry: Entry, quiet: Bool = false) -> some View {
         switch entry {
         case .project(let group):
-            ProjectMark(group: group, shown: shownWorkspace == nil && group.id == shownID, named: open, quiet: quiet) { pick(group) }
+            ProjectMark(group: group, shown: shownWorkspace == nil && group.id == shownID && !home.shown, named: open, quiet: quiet) { pick(group) }
                 .contextMenu { GroupMenu(group: group) }
                 // Dragged onto a workspace's mark, the project goes into that workspace.
                 .onDrag { SidebarDrag.begin(.project(group.id)) }
@@ -66,7 +70,7 @@ struct ProjectRail: View {
         case .workspace(let name, let projects):
             // Drawn as a project holding every session of the workspace, so its dot tells the
             // most pressing state among all of them.
-            ProjectMark(group: TabGroup(name: name, tabs: projects.flatMap(\.tabs)), shown: shownWorkspace == name, named: open, quiet: quiet,
+            ProjectMark(group: TabGroup(name: name, tabs: projects.flatMap(\.tabs)), shown: shownWorkspace == name && !home.shown, named: open, quiet: quiet,
                         detail: projects.count == 1 ? "Workspace · 1 project" : "Workspace · \(projects.count) projects", stack: max(projects.count, 1), button: true) {
                 pickWorkspace(name)
             }
@@ -83,6 +87,11 @@ struct ProjectRail: View {
         VStack(spacing: 6) {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 7) {
+                    if homeEnabled {
+                        HomeMark(shown: home.shown && !store.showStats, named: open) { store.showStats = false; home.shown = true; open = false }
+                        // A line under it: the projects start below.
+                        Hairline().padding(.bottom, 1)
+                    }
                     // Workspaces first, always in their own order: they don't move with activity.
                     ForEach(store.workspaceNames.map { Entry.workspace($0, store.projects(inWorkspace: $0)) }) { mark($0) }
                     if !store.workspaceNames.isEmpty, !store.groups.filter({ $0.workspace == nil }).isEmpty {
@@ -152,38 +161,45 @@ struct ProjectRail: View {
                     }
                 }
                 .padding(.vertical, 3)
-                .padding(.horizontal, 8)
+                // As far from the window's edge as from the card beside the strip.
+                .padding(.horizontal, Self.inset)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             // The limits ride on the rail, so they show whether or not the session list does.
             UsageView(onRail: true, railOpen: open)
-                .padding(.leading, 8)
+                .padding(.leading, Self.inset)
                 .padding(.bottom, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 2) {
                 VStack(spacing: 2) {
-                    Button { store.showRecentSessions = true } label: { Image(systemName: "clock.arrow.circlepath") }
+                    Button { store.showRecentSessions = true } label: { Image(systemName: "clock.arrow.circlepath").font(.system(size: 13.5, weight: .medium)) }
                         .help("Open recent conversation (⇧⌘O)")
-                    Button { store.showStats.toggle() } label: { Image(systemName: "chart.bar.xaxis") }
+                    Button { store.showStats.toggle() } label: { Image(systemName: "chart.bar.xaxis").font(.system(size: 13.5, weight: .medium)) }
                         .foregroundStyle(store.showStats ? .primary : .secondary)
                         .help("Statistics (⇧⌘Y)")
-                    SettingsLink { Image(systemName: "gearshape") }
+                    UpdateAvailableButton(font: .system(size: 13.5, weight: .medium))
+                    // Drawn as wide as the limits' ring above them.
+                    SettingsLink { Image(systemName: "gearshape").font(.system(size: 13.5, weight: .medium)) }
                         .help("Settings (⌘,)")
                 }
                 Spacer(minLength: 0)
             }
-            .buttonStyle(IconButtonStyle(size: 26))
+            // As wide as a tile, on the tiles' own axis.
+            .buttonStyle(IconButtonStyle(size: 30))
             .foregroundStyle(.secondary)
-            .padding(.leading, 10)
+            .padding(.leading, Self.inset)
         }
         // Clear of the window's close, minimise and zoom buttons.
         .padding(.top, 34)
         .padding(.bottom, 8)
         .frame(width: open ? Self.openWidth : Self.width, alignment: .leading)
         .frame(maxHeight: .infinity)
+        // The space kept clear of those buttons is part of the window's top strip.
+        .background(alignment: .top) { Color.clear.frame(height: 34).actsAsTitleBar() }
         .background(Color.black.opacity(0.18))
         .background(Color(nsColor: theme.chrome))
-        .overlay(alignment: .trailing) { Hairline(vertical: true) }
+        // Closed, the strip is the window's own surface and has no edge; open, it lies over the cards.
+        .overlay(alignment: .trailing) { if open { Hairline(vertical: true) } }
         .shadow(color: .black.opacity(open ? 0.45 : 0), radius: 14, x: 8)
         .contentShape(Rectangle())
         // A click on the strip's own empty space stays here and doesn't reach the list under it.
@@ -198,7 +214,8 @@ struct ProjectRail: View {
                     if hover == turn { withAnimation(.easeOut(duration: 0.16)) { open = true } }
                 }
             } else {
-                withAnimation(.easeOut(duration: 0.14)) { open = false }
+                // The idle projects fold back with it: they were listed to pick one from.
+                withAnimation(.easeOut(duration: 0.14)) { open = false; idleListed = false }
             }
         }
     }
@@ -244,11 +261,7 @@ struct ProjectMark: View {
         let counts = SessionCounts(states: states, live: group.tabs.map(store.isLive))
         let face = HStack(spacing: 9) {
           VStack(spacing: 3) {
-            Text(Self.initials(group.name))
-                    .font(.system(size: 11.5, weight: .bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(hue)
+            tileFace(hue: hue, shape: shape)
                 .frame(width: 30, height: 30)
                 .background {
                     if shown {
@@ -264,7 +277,7 @@ struct ProjectMark: View {
                         UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3, style: .continuous)
                             .fill(.primary.opacity(0.9))
                             .frame(width: 3, height: 20)
-                            .offset(x: -8)
+                            .offset(x: -ProjectRail.inset)
                     }
                 }
                 .background { if stack > 0 { cards(shape: shape, hue: hue) } }
@@ -328,6 +341,19 @@ struct ProjectMark: View {
         }
     }
 
+    /// The picture the project was given, else its initials.
+    @ViewBuilder private func tileFace(hue: Color, shape: RoundedRectangle) -> some View {
+        if let picture = ProjectIcons.image(named: group.icon) {
+            Image(nsImage: picture).resizable().scaledToFill().clipShape(shape)
+        } else {
+            Text(Self.initials(group.name))
+                .font(.system(size: 11.5, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(hue)
+        }
+    }
+
     /// Six colours a project can have. Which one comes from its name, so it is the same on
     /// every launch and on every Mac.
     private static let hues: [Color] = [
@@ -383,6 +409,10 @@ struct RailProjectTitle: View {
                 }
                 if group.pinned {
                     Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.tertiary).help("Pinned to the top")
+                }
+                if group.skipPermissions, group.provider == .claude {
+                    Image(systemName: "shield.slash.fill").font(.system(size: 8.5)).foregroundStyle(Palette.needs)
+                        .help("New Claude Code sessions here skip permission prompts")
                 }
                 if let host = group.host, group.isRemote { MachineBadge(host: host) }
             }
@@ -445,7 +475,7 @@ struct RailWorkspaceTitle: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: name)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
-        .padding(.top, 4)
+        .padding(.top, 12)
         .padding(.bottom, 10)
         .overlay(alignment: .bottom) { Rectangle().fill(.primary.opacity(0.07)).frame(height: 1).padding(.horizontal, 14) }
         .contentShape(Rectangle())
@@ -767,6 +797,7 @@ final class RailState: ObservableObject {
     /// A project picked on the rail: its window, on the session last on show there. Without
     /// one to go back to, the session that waits for you, else the one last worked in.
     func show(_ group: TabGroup, in store: Store) {
+        HomeState.shared.shown = false
         shownGroupID = group.id
         shownWorkspace = group.workspace
         guard store.selectedGroup?.id != group.id else { return }
@@ -779,9 +810,48 @@ final class RailState: ObservableObject {
 
     /// A workspace picked on the rail: its list, on the project of it last worked in.
     func showWorkspace(_ name: String, in store: Store) {
+        // Also for a workspace with no project to show yet.
+        HomeState.shared.shown = false
         let projects = store.projects(inWorkspace: name)
         if let latest = projects.max(by: { store.lastActivity($0) < store.lastActivity($1) }) { show(latest, in: store) }
         shownWorkspace = name
+    }
+}
+
+/// Home's tile, first on the rail: the screen for every project at once. Its dot says a
+/// session somewhere waits for you.
+struct HomeMark: View {
+    @EnvironmentObject var store: Store
+    let shown: Bool
+    var named = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let waiting = store.allTabs.filter { store.runtime[$0.tab.id]?.statusState == .blocked || store.runtime[$0.tab.id]?.needsAttention == true }.count
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: "house.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(shown ? .primary : .secondary)
+                    .frame(width: 30, height: 30)
+                    // Flat, where the projects' tiles have a sheen: it is a place, not a project.
+                    .background(shape.fill(.primary.opacity(shown ? 0.14 : hovering ? 0.07 : 0)))
+                if named {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Home").font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Text(waiting > 0 ? "\(waiting) waiting for you" : "Every project at once")
+                            .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(named ? "" : "Home: what waits for you, what is at work, your to-dos and the week's numbers")
     }
 }
 

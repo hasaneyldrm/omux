@@ -48,7 +48,9 @@ cp -R Resources/transcript "$APP/Contents/Resources/transcript"
 cp -R Resources/icons "$APP/Contents/Resources/icons"
 # The session host for other machines, when scripts/build-host.sh has built it: omux
 # installs it over SSH on a machine a project is set to run on.
-if ls build/host/omux-host-linux-*.tar.xz >/dev/null 2>&1; then
+# An array, not ls: under null_glob an unmatched pattern vanishes and a bare ls succeeds.
+HOST_BUILDS=(build/host/omux-host-linux-*.tar.xz)
+if (( ${#HOST_BUILDS} )); then
   mkdir -p "$APP/Contents/Resources/host"
   cp build/host/omux-host-linux-*.tar.xz build/host/omux-host-linux-*.sha256 "$APP/Contents/Resources/host/"
 elif [[ "$MODE" == dist ]]; then
@@ -91,6 +93,8 @@ if [[ "$MODE" == "install" ]]; then
   # committed): OMUX_SIGN_IDENTITY if set, else the one the installed app already carries (its
   # grants stay), else Developer ID, else the first Apple Development certificate.
   IDENTITIES=$(security find-identity -v -p codesigning 2>/dev/null || true)
+  # Looked up with awk, not grep: a certificate that isn't there must fall through to the next,
+  # not fail under pipe_fail.
   has_identity() { [[ -n "$1" ]] && echo "$IDENTITIES" | grep -q "$1"; }
   IDENTITY=${OMUX_SIGN_IDENTITY:-}
   if [[ -z "$IDENTITY" && -f .signing-identity ]] && has_identity "$(cat .signing-identity)"; then
@@ -100,8 +104,8 @@ if [[ "$MODE" == "install" ]]; then
     INSTALLED=$(codesign -dvv "/Applications/$NAME.app" 2>&1 | grep -m1 "^Authority=" | cut -d= -f2- || true)
     [[ -n "$INSTALLED" ]] && IDENTITY=$(echo "$IDENTITIES" | grep -F "\"$INSTALLED\"" | head -1 | awk '{print $2}' || true)
   fi
-  [[ -z "$IDENTITY" ]] && IDENTITY=$(echo "$IDENTITIES" | grep "Developer ID Application" | head -1 | awk '{print $2}' || true)
-  [[ -z "$IDENTITY" ]] && IDENTITY=$(echo "$IDENTITIES" | grep "Apple Development" | head -1 | awk '{print $2}' || true)
+  [[ -z "$IDENTITY" ]] && IDENTITY=$(echo "$IDENTITIES" | awk '/Developer ID Application/ && !found { print $2; found = 1 }')
+  [[ -z "$IDENTITY" ]] && IDENTITY=$(echo "$IDENTITIES" | awk '/Apple Development/ && !found { print $2; found = 1 }')
   if [[ -n "$IDENTITY" ]]; then
     echo "$IDENTITY" > .signing-identity
     echo "Signing with $(echo "$IDENTITIES" | grep -m1 "$IDENTITY" | sed 's/.*"\(.*\)"/\1/')"

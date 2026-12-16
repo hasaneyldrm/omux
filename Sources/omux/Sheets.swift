@@ -205,13 +205,60 @@ struct GroupEditSheet: View {
     @State private var sessionView = ""
     @State private var model = ""
     @State private var effort = ""
+    @State private var skipPermissions = false
     @State private var host = ""
+    /// The icon on file, a newly chosen one not yet saved, and whether the picture is to go.
+    @State private var iconFile: String?
+    @State private var pickedIcon: Data?
+    @State private var removeIcon = false
+    @State private var iconSite = ""
+    @State private var fetchingIcon = false
+    @State private var iconNotFound = false
 
     private var remote: Bool { !host.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private var iconPreview: NSImage? {
+        if removeIcon { return nil }
+        return pickedIcon.flatMap(NSImage.init(data:)) ?? ProjectIcons.image(named: iconFile)
+    }
 
     var body: some View {
         Form {
             TextField("Name", text: $name)
+            LabeledContent("Icon") {
+                HStack(spacing: 10) {
+                    Group {
+                        if let preview = iconPreview {
+                            Image(nsImage: preview).resizable().scaledToFill()
+                        } else {
+                            Text(name.isEmpty ? "·" : String(name.prefix(1)).uppercased()).font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Button("Choose…") {
+                        if let data = ProjectIcons.choose() { pickedIcon = data; removeIcon = false }
+                    }
+                    if iconPreview != nil {
+                        Button("Remove") { pickedIcon = nil; removeIcon = true }
+                    }
+                    Spacer()
+                }
+            }
+            LabeledContent("") {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        TextField("Website", text: $iconSite, prompt: Text("example.com"))
+                            .labelsHidden().onSubmit(fetchIcon)
+                        Button(fetchingIcon ? "Fetching…" : "Use Site's Icon", action: fetchIcon)
+                            .disabled(fetchingIcon || iconSite.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if iconNotFound {
+                        Text("No icon found there.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
             MachineField(host: $host)
             Text(remote ? "Sessions run on \(host.trimmingCharacters(in: .whitespaces)) over SSH and keep running there when omux is closed. omux sets itself up on the machine the first time. The folder below is a folder there."
                         : "Leave empty for this Mac. To run this project on another machine, enter how you reach it with ssh: a name from ~/.ssh/config, or user@address.")
@@ -251,6 +298,12 @@ struct GroupEditSheet: View {
                     ForEach(provider == .codex ? ["low", "medium", "high", "xhigh"] : ["auto", "low", "medium", "high", "xhigh", "max"], id: \.self) { Text($0).tag($0) }
                 }
             }
+            if provider == .claude {
+                Toggle("Skip permission prompts", isOn: $skipPermissions)
+                Text("Starts Claude Code with --dangerously-skip-permissions: it runs every command and edit without asking. Use it only where a mistake costs little, such as a worktree or a machine you can throw away.")
+                    .font(.caption).foregroundStyle(skipPermissions ? AnyShapeStyle(Palette.needs) : AnyShapeStyle(.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Picker("Show sessions as", selection: $sessionView) {
                 Text("Settings' choice").tag("")
                 Text("Terminal").tag("terminal")
@@ -283,12 +336,31 @@ struct GroupEditSheet: View {
             sessionView = group.sessionView ?? ""
             model = group.model ?? ""
             effort = group.effort ?? ""
+            skipPermissions = group.skipPermissions
             host = group.host ?? ""
+            iconFile = group.icon
+        }
+    }
+
+    /// Takes the icon of the website typed in. The only time omux contacts the site.
+    private func fetchIcon() {
+        let site = iconSite.trimmingCharacters(in: .whitespaces)
+        guard !site.isEmpty, !fetchingIcon else { return }
+        fetchingIcon = true; iconNotFound = false
+        Task { @MainActor in
+            let data = await ProjectIcons.fetch(site: site)
+            fetchingIcon = false
+            if let data { pickedIcon = data; removeIcon = false } else { iconNotFound = true }
         }
     }
 
     private func save() {
+        let previousIcon = iconFile
+        var newIcon = iconFile
+        if let pickedIcon, let file = ProjectIcons.save(pickedIcon) { newIcon = file } else if removeIcon { newIcon = nil }
+        if newIcon != previousIcon { ProjectIcons.remove(previousIcon) }
         store.updateGroup(groupID) { group in
+            group.icon = newIcon
             let machine = host.trimmingCharacters(in: .whitespaces)
             // Only what ssh takes as a destination: never something it would read as an option.
             if machine.isEmpty { group.host = nil } else if RemoteMachines.isValid(machine) { group.host = machine; RemoteMachines.shared.remember(machine) }
@@ -302,6 +374,7 @@ struct GroupEditSheet: View {
             let trimmedModel = model.trimmingCharacters(in: .whitespaces)
             group.model = trimmedModel.isEmpty ? nil : trimmedModel
             group.effort = effort.isEmpty ? nil : effort
+            group.skipPermissions = skipPermissions && group.provider == .claude
         }
         dismiss()
     }

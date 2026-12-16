@@ -8,8 +8,17 @@ import UniformTypeIdentifiers
 struct OmuxApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store.shared
+    @ObservedObject private var systemAppearance = SystemAppearance.shared
     @AppStorage(Prefs.accent) private var accent = "neutral"
     @AppStorage(Prefs.theme) private var themeName = Theme.black.rawValue
+    @AppStorage(Prefs.followSystemAppearance) private var followSystem = false
+    @AppStorage(Prefs.darkTheme) private var darkThemeName = Theme.black.rawValue
+    @AppStorage(Prefs.lightTheme) private var lightThemeName = Theme.light.rawValue
+
+    private var theme: Theme {
+        Theme.resolve(followSystem: followSystem, manual: themeName, dark: darkThemeName, light: lightThemeName,
+                      systemIsDark: systemAppearance.isDark)
+    }
 
     init() { Prefs.importReleaseSettingsIfBeta() }
 
@@ -17,7 +26,7 @@ struct OmuxApp: App {
         Window(Persistence.isBeta ? "omux Beta" : "omux", id: "main") {
             ContentView()
                 .environmentObject(store)
-                .tint(Color(nsColor: Appearance.accent(accent, theme: Theme(rawValue: themeName) ?? .black)))
+                .tint(Color(nsColor: Appearance.accent(accent, theme: theme)))
                 .frame(minWidth: 720, minHeight: 420)
         }
         .defaultSize(width: 1240, height: 780)
@@ -38,6 +47,9 @@ enum Prefs {
     static let sidebarLayout = "sidebarLayout"
     static let usageInterval = "usageInterval"
     static let theme = "theme"
+    static let followSystemAppearance = "followSystemAppearance"
+    static let darkTheme = "darkTheme"
+    static let lightTheme = "lightTheme"
     static let autoResume = "autoResume"
     static let showFiles = "showFiles"
     static let showSidebar = "showSidebar"
@@ -57,15 +69,22 @@ enum Prefs {
     static let welcomed = "welcomed"
     /// Sessions get the `omux` command line tool. On by default.
     static let cliEnabled = "cliEnabled"
+    /// Where a link clicked in a session opens: "omux" (its Browser panel, the default) or "system" (the default browser).
+    static let openLinksIn = "openLinksIn"
+    /// The rail starts with Home: to-dos, sessions that need you, the week's figures. On by default.
+    static let homeEnabled = "homeEnabled"
     /// Which agent ▶ starts in a plain shell session: "claude" or "codex".
     static let playAgent = "playAgent"
     /// What ▶ does for an agent with no saved conversation: "fresh" or "continue" (the folder's latest).
     static let startWithoutHistory = "startWithoutHistory"
+    /// New Claude Code sessions start in bypass permissions mode. Off by default.
+    static let bypassPermissions = "bypassPermissions"
     /// How agent sessions show in the main panel: "terminal" (default) or "transcript" (beta).
     static let sessionView = "sessionView"
     /// In the terminal view, a stopped agent session shows its conversation until it runs. On by default.
     static let previewStopped = "previewStopped"
     static let accent = "accent"
+    static let colorBlindPalette = "colorBlindPalette"
     static let transcriptFont = "transcriptFont"
     static let transcriptSize = "transcriptSize"
     static let transcriptWidth = "transcriptWidth"
@@ -74,9 +93,10 @@ enum Prefs {
     static let transcriptBubbles = "transcriptBubbles"
     static let transcriptTimestamps = "transcriptTimestamps"
 
-    static let all = [confirmQuit, showFolderPath, usageInterval, theme, autoResume, showFiles, showSidebar, filesByDate,
+    static let all = [confirmQuit, showFolderPath, usageInterval, theme, followSystemAppearance, darkTheme, lightTheme,
+                      autoResume, showFiles, showSidebar, filesByDate,
                       filesBrowserCollapsed, previewWrapLines, panelTab, fontFamily, fontSize,
-                      notifyNeedsYou, notifyDone, notifyPrograms, cliEnabled, playAgent, startWithoutHistory,
+                      notifyNeedsYou, notifyDone, notifyPrograms, cliEnabled, openLinksIn, homeEnabled, playAgent, startWithoutHistory, bypassPermissions,
                       sessionView, previewStopped, accent, transcriptFont, transcriptSize, transcriptWidth, transcriptDensity, transcriptBubbles, transcriptTimestamps]
 
     /// A beta build (./build.sh --beta) starts out with the release app's settings, such as
@@ -104,7 +124,7 @@ private struct MachinesMenuItem: View {
 }
 
 struct SettingsView: View {
-    enum Pane: String { case general, appearance, sessions, machines, notifications, updates }
+    enum Pane: String { case general, appearance, sessions, machines, notifications, migration, updates }
     static let paneKey = "settingsPane"
     @AppStorage(SettingsView.paneKey) private var pane = Pane.general.rawValue
 
@@ -121,6 +141,9 @@ struct SettingsView: View {
                 .tabItem { Label("Machines", systemImage: "network") }.tag(Pane.machines.rawValue)
             NotificationSettings()
                 .tabItem { Label("Notifications", systemImage: "bell") }.tag(Pane.notifications.rawValue)
+            MigrationSettings()
+                .environmentObject(Store.shared)
+                .tabItem { Label("Migration", systemImage: "square.and.arrow.down") }.tag(Pane.migration.rawValue)
             Form { UpdateSettings() }
                 .formStyle(.grouped)
                 .tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag(Pane.updates.rawValue)
@@ -147,6 +170,8 @@ private struct GeneralSettings: View {
     @AppStorage(Prefs.usageInterval) private var usageInterval = 300.0
     @AppStorage(Prefs.previewWrapLines) private var wrapLines = true
     @AppStorage(Prefs.confirmQuit) private var confirmQuit = true
+    @AppStorage(Prefs.openLinksIn) private var openLinksIn = "omux"
+    @AppStorage(Prefs.homeEnabled) private var homeEnabled = true
 
     var body: some View {
         Form {
@@ -171,6 +196,18 @@ private struct GeneralSettings: View {
             }
             Section("Files") {
                 Toggle("Wrap long lines in the file preview", isOn: $wrapLines)
+            }
+            Section("Home") {
+                Toggle("Show Home at the top of the project rail", isOn: $homeEnabled)
+                    .onChange(of: homeEnabled) { _, on in if !on { HomeState.shared.shown = false } }
+                SettingNote("Home lists the sessions that need you, your to-dos, this week's prompts and tokens, plan limits and pull requests. Your to-dos are kept while it is off.")
+            }
+            Section("Links") {
+                Picker("Open links in", selection: $openLinksIn) {
+                    Text("omux's browser").tag("omux")
+                    Text("Default browser").tag("system")
+                }
+                SettingNote("A web link clicked in a conversation or a terminal. omux's browser shows it beside the session; the default browser is the one macOS opens links with, such as Chrome or Safari.")
             }
             Section("Quitting") {
                 Toggle("Ask before quitting while sessions are running", isOn: $confirmQuit)
@@ -247,7 +284,11 @@ private struct AppearancePreview: View {
 }
 
 private struct AppearanceSettings: View {
+    @ObservedObject private var systemAppearance = SystemAppearance.shared
     @AppStorage(Prefs.theme) private var theme = Theme.black.rawValue
+    @AppStorage(Prefs.followSystemAppearance) private var followSystem = false
+    @AppStorage(Prefs.darkTheme) private var darkTheme = Theme.black.rawValue
+    @AppStorage(Prefs.lightTheme) private var lightTheme = Theme.light.rawValue
     @AppStorage(Prefs.accent) private var accent = "neutral"
     @AppStorage(Prefs.fontFamily) private var fontFamily = ""
     @AppStorage(Prefs.fontSize) private var fontSize = Fonts.defaultSize
@@ -258,8 +299,22 @@ private struct AppearanceSettings: View {
     @AppStorage(Prefs.transcriptLayout) private var transcriptLayout = "cards"
     @AppStorage(Prefs.transcriptBubbles) private var transcriptBubbles = "tinted"
     @AppStorage(Prefs.transcriptTimestamps) private var transcriptTimestamps = true
+    @AppStorage(Prefs.colorBlindPalette) private var colorBlindPalette = false
 
-    private var current: Theme { Theme(rawValue: theme) ?? .black }
+    private var current: Theme {
+        Theme.resolve(followSystem: followSystem, manual: theme, dark: darkTheme, light: lightTheme,
+                      systemIsDark: systemAppearance.isDark)
+    }
+
+    private var selectedDark: Theme {
+        let candidate = Theme(rawValue: darkTheme)
+        return (candidate?.isLight == false ? candidate : nil) ?? .black
+    }
+
+    private var selectedLight: Theme {
+        let candidate = Theme(rawValue: lightTheme)
+        return (candidate?.isLight == true ? candidate : nil) ?? .light
+    }
 
     var body: some View {
         Form {
@@ -268,9 +323,23 @@ private struct AppearanceSettings: View {
                     .listRowInsets(EdgeInsets())
             }
             Section("Theme") {
-                swatches("Dark", Theme.darkThemes)
-                swatches("Light", Theme.lightThemes)
-                SettingNote("Colours for terminals, the transcript view, the file editor and the window.")
+                Toggle("Match system appearance", isOn: $followSystem)
+                    .onChange(of: followSystem) { _, enabled in
+                        guard enabled else { return }
+                        let d = UserDefaults.standard
+                        let manual = Theme(rawValue: theme) ?? .black
+                        if d.string(forKey: Prefs.darkTheme) == nil {
+                            darkTheme = (manual.isLight ? manual.counterpart : manual).rawValue
+                        }
+                        if d.string(forKey: Prefs.lightTheme) == nil {
+                            lightTheme = (manual.isLight ? manual : manual.counterpart).rawValue
+                        }
+                    }
+                swatches(followSystem && systemAppearance.isDark ? "Dark — Active" : "Dark", Theme.darkThemes, isLightGroup: false)
+                swatches(followSystem && !systemAppearance.isDark ? "Light — Active" : "Light", Theme.lightThemes, isLightGroup: true)
+                SettingNote(followSystem
+                    ? "Switches automatically between your chosen Dark and Light themes as macOS changes appearance."
+                    : "Colours for terminals, the transcript view, the file editor and the window.")
             }
             Section("Accent") {
                 Picker("Accent colour", selection: $accent) {
@@ -283,6 +352,18 @@ private struct AppearanceSettings: View {
                     }
                 }
                 SettingNote("Buttons, selection, links and the send button. Theme uses the theme's own blue. Neutral is grey throughout, which leaves colour to mean one thing: a session's state.")
+            }
+            Section("Status colours") {
+                Toggle("Colour-blind friendly", isOn: $colorBlindPalette)
+                HStack(spacing: 12) {
+                    statusSwatch("Working", Palette.working)
+                    statusSwatch("Needs you", Palette.needs)
+                    statusSwatch("Done", Palette.done)
+                    statusSwatch("Failed", Palette.error)
+                    statusSwatch("Subagent", Palette.agent)
+                }
+                .id(colorBlindPalette)
+                SettingNote("Uses the Okabe–Ito palette for status dots, badges, diffs and the transcript, so done and failed stay apart with red–green colour blindness.")
             }
             Section("Terminal") {
                 Picker("Font", selection: $fontFamily) {
@@ -323,13 +404,29 @@ private struct AppearanceSettings: View {
         .formStyle(.grouped)
     }
 
+    private func statusSwatch(_ label: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label).font(.caption)
+        }
+    }
+
     /// A row of theme cards: background, chrome strip, sample text and six palette colours.
-    private func swatches(_ title: String, _ themes: [Theme]) -> some View {
+    private func swatches(_ title: String, _ themes: [Theme], isLightGroup: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
                 ForEach(themes) { option in
-                    Button { theme = option.rawValue } label: {
+                    let isSelected = followSystem
+                        ? (isLightGroup ? option == selectedLight : option == selectedDark)
+                        : option == current
+                    Button {
+                        if followSystem {
+                            if isLightGroup { lightTheme = option.rawValue } else { darkTheme = option.rawValue }
+                        } else {
+                            theme = option.rawValue
+                        }
+                    } label: {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 4) {
                                 Text("Aa").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(nsColor: option.foreground))
@@ -351,7 +448,7 @@ private struct AppearanceSettings: View {
                                 .background(Color(nsColor: option.chrome))
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(option == current ? Color.accent : Color.primary.opacity(0.12), lineWidth: option == current ? 2 : 1))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(isSelected ? Color.accent : Color.primary.opacity(0.12), lineWidth: isSelected ? 2 : 1))
                     }
                     .buttonStyle(.plain)
                     .help(option.label)
@@ -368,6 +465,7 @@ private struct SessionSettings: View {
     @AppStorage(Prefs.playAgent) private var playAgent = "claude"
     @AppStorage(Prefs.startWithoutHistory) private var startWithoutHistory = "fresh"
     @AppStorage(Prefs.autoResume) private var autoResume = false
+    @AppStorage(Prefs.bypassPermissions) private var bypassPermissions = false
     @AppStorage(Prefs.cliEnabled) private var cliEnabled = true
 
     var body: some View {
@@ -398,6 +496,8 @@ private struct SessionSettings: View {
                 SettingNote("Continuing runs claude --continue. Codex always starts fresh. ▶ in a plain shell of a project that has conversations resumes the latest one either way.")
                 Toggle("Resume agent sessions at launch", isOn: $autoResume)
                 SettingNote("Off: restored sessions stay stopped until you press ▶. Clicking one only opens its shell.")
+                Toggle("Start Claude Code in bypass permissions mode", isOn: $bypassPermissions)
+                SettingNote("Runs claude --permission-mode bypassPermissions, so Claude Code never asks before it edits files or runs commands. Use it only in folders you trust. A command that sets its own permission mode keeps it. Applies to sessions started after the change.")
             }
             Section("Integration") {
                 Toggle("Give sessions the omux command", isOn: $cliEnabled)
@@ -508,14 +608,20 @@ private struct WindowChrome: NSViewRepresentable {
 struct ContentView: View {
     @EnvironmentObject var store: Store
     @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var systemAppearance = SystemAppearance.shared
     @AppStorage(Prefs.theme) private var themeName = Theme.black.rawValue
+    @AppStorage(Prefs.followSystemAppearance) private var followSystem = false
+    @AppStorage(Prefs.darkTheme) private var darkThemeName = Theme.black.rawValue
+    @AppStorage(Prefs.lightTheme) private var lightThemeName = Theme.light.rawValue
     @AppStorage(Prefs.fontFamily) private var fontFamily = ""
     @AppStorage(Prefs.fontSize) private var fontSize = Fonts.defaultSize
     @AppStorage(Prefs.showFiles) private var showFiles = false
     @AppStorage(Prefs.showSidebar) private var showSidebar = true
     @AppStorage(Prefs.sidebarLayout) private var sidebarLayout = "rail"
     @AppStorage(Prefs.accent) private var accentChoice = "neutral"
+    @AppStorage(Prefs.colorBlindPalette) private var colorBlindPalette = false
     @AppStorage("panelWidth") private var panelWidth = 250.0
+    @ObservedObject private var home = HomeState.shared
     /// The session list is closed and the projects are on a rail: the rail stays, by itself.
     private var railAlone: Bool { !showSidebar && sidebarLayout == "rail" }
 
@@ -524,7 +630,10 @@ struct ContentView: View {
         Binding(get: { showSidebar ? .all : .detailOnly }, set: { showSidebar = $0 != .detailOnly })
     }
 
-    private var theme: Theme { Theme(rawValue: themeName) ?? .black }
+    private var theme: Theme {
+        Theme.resolve(followSystem: followSystem, manual: themeName, dark: darkThemeName, light: lightThemeName,
+                      systemIsDark: systemAppearance.isDark)
+    }
 
     /// Changes follow the selected session and its folder, which may be its project's.
     private var changesKey: String {
@@ -562,7 +671,9 @@ struct ContentView: View {
                         .zIndex(1)
                     // Over the terminal, so a notice doesn't resize the session.
                     ZStack(alignment: .top) {
-                        if let shown = store.shownLayout {
+                        if home.shown {
+                            HomeView(theme: theme)
+                        } else if let shown = store.shownLayout {
                             VStack(spacing: 0) {
                                 PaneTree(node: shown, theme: theme)
                                 PaneComposeBar(theme: theme)
@@ -581,18 +692,26 @@ struct ContentView: View {
                         }
                         NoticeStack(theme: theme)
                     }
+                    .glassCard()
+                    .padding(.bottom, Glass.gap)
+                    .padding(.leading, Glass.gap)
+                    .padding(.trailing, showFiles && !home.shown ? 0 : Glass.gap)
                 }
                 .frame(minWidth: 360)
                 .ignoresSafeArea(.container, edges: .top)
                 }
-                if showFiles, !store.showStats {
-                    // As narrow as the sidebar by default; the handle on its edge resizes it.
+                if showFiles, !home.shown, !store.showStats {
+                    // As narrow as the sidebar by default; the gutter on its edge resizes it.
                     PanelHandle(width: $panelWidth)
                     RightPanel(root: projectRoot, theme: theme)
                         .frame(width: panelWidth)
+                        .padding(.bottom, Glass.gap)
+                        .padding(.trailing, Glass.gap)
                         .ignoresSafeArea(.container, edges: .top)
                 }
             }
+            // What the cards float on: the rail's own surface, carried across the window.
+            .background(Glass.backdrop(theme).ignoresSafeArea())
             // Each pane ignores the title bar inset itself, so the session header and the panel's
             // tabs sit level with the sidebar's buttons. On the split view alone it doesn't reach them.
             .overlay(alignment: .leading) {
@@ -611,9 +730,13 @@ struct ContentView: View {
             // Picking a session goes back to it.
             store.showStats = false
         }
-        .onChange(of: themeName) { _, _ in store.applyAppearance() }
+        .onChange(of: theme) { _, _ in store.applyAppearance() }
         .onChange(of: fontFamily) { _, _ in store.applyAppearance() }
         .onChange(of: fontSize) { _, _ in store.applyAppearance() }
+        .onChange(of: colorBlindPalette) { _, _ in
+            store.objectWillChange.send()
+            home.objectWillChange.send()
+        }
         .onChange(of: store.previewRequest) { _, path in if path != nil { store.showPanel(.files) } }
         .onChange(of: changesKey, initial: true) { _, _ in
             let tab = store.selectedTab
@@ -759,9 +882,9 @@ struct SessionHeader: View {
         // With the sidebar closed the header reaches the window's corner: room for its buttons.
         // The rail, when it stays behind, takes the first 46 of those points itself.
         .padding(.leading, showSidebar ? 0 : sidebarLayout == "rail" ? 68 - ProjectRail.width : 68)
+        // On the window's own surface, level with its buttons: the card under it is the session.
         .frame(height: 28)
-        .background(Color(nsColor: theme.chrome))
-        .overlay(alignment: .bottom) { Hairline() }
+        .actsAsTitleBar()
     }
 }
 
@@ -905,15 +1028,41 @@ struct SplitPane: View {
     }
 }
 
-/// The edge of the right panel: a hairline you can drag to resize it.
+/// The window's parts as cards: the session list, the session and the right panel each stand
+/// on the rail's dark surface with a gutter between them, rounded, with the faint sheen and
+/// the light edge the rail's tiles have.
+enum Glass {
+    static let gap: CGFloat = 6
+    static let radius: CGFloat = 10
+
+    @MainActor static func backdrop(_ theme: Theme) -> some View {
+        Color(nsColor: theme.chrome).overlay(Color.black.opacity(0.18))
+    }
+}
+
+extension View {
+    func glassCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: Glass.radius, style: .continuous)
+        return clipShape(shape)
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [.white.opacity(0.055), .white.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 90)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: Glass.radius, topTrailingRadius: Glass.radius, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.11), lineWidth: 1).allowsHitTesting(false))
+            .shadow(color: .black.opacity(0.28), radius: 5, y: 2)
+    }
+}
+
+/// The gutter between the session and the right panel: drag it to resize the panel.
 struct PanelHandle: View {
     @Binding var width: Double
     @State private var startWidth: Double?
 
     var body: some View {
-        Rectangle()
-            .fill(.primary.opacity(0.08))
-            .frame(width: 1)
+        Color.clear
+            .frame(width: Glass.gap)
             .overlay {
                 Color.clear.frame(width: 9).contentShape(Rectangle())
                     .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
@@ -1080,6 +1229,31 @@ struct AppCommands: Commands {
                 if let id = store.selectedTabID { store.toggleSplit(id) }
             }
             .keyboardShortcut("s", modifiers: [.command, .option])
+            // A shell is added before it is placed, so with the panes full it would be left over.
+            // A session shown alone joins the panes first, which takes one more place.
+            let panesFull = store.selectedTabID.map {
+                store.splitIDs.count + (store.splitIDs.contains($0) ? 0 : 1) >= PaneLayout.maxPanes
+            } ?? true
+            Button("Split Right") { if let id = store.selectedTabID { store.splitWithShell(id, axis: .horizontal) } }
+                .keyboardShortcut("d")
+                .disabled(panesFull)
+            Button("Split Down") { if let id = store.selectedTabID { store.splitWithShell(id, axis: .vertical) } }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(panesFull)
+            // Disabled with one pane on screen, so the keys reach the terminal then.
+            let onePane = store.shownLayout == nil
+            Button("Focus Pane Left") { store.focusPane(toward: .leading) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .disabled(onePane)
+            Button("Focus Pane Right") { store.focusPane(toward: .trailing) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .disabled(onePane)
+            Button("Focus Pane Up") { store.focusPane(toward: .top) }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .disabled(onePane)
+            Button("Focus Pane Down") { store.focusPane(toward: .bottom) }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .disabled(onePane)
             Button("Tidy Panes") { store.tidyPanes() }
                 .disabled(store.splitIDs.isEmpty)
             Button("Clear Panes") { store.clearSplit() }
@@ -1101,6 +1275,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Interrupt (Ctrl-C)") { if let id = store.selectedTabID { store.stop(id) } }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
+            Button("Clear Terminal") { store.selectedTabID.flatMap(store.terminal(ifRunning:))?.clearHistory() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(store.selectedTabID.flatMap(store.terminal(ifRunning:)) == nil)
             Button("Kill Session") { if let id = store.selectedTabID { store.kill(id) } }
             Button("Start or Continue Session") { if let id = store.selectedTabID { store.start(id) } }
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
@@ -1138,6 +1315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let services = ServiceProvider()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        SystemAppearance.shared.startObserving()
         ShellPath.warmUp()
         Timing.logToSystem()
         SessionTranscript.playAgentName = { UserDefaults.standard.string(forKey: Prefs.playAgent) == "codex" ? "Codex" : "Claude Code" }
@@ -1149,7 +1327,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Notifier.shared.activate()
         _ = Updater.shared
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard Fonts.isBiggerKey(event.charactersIgnoringModifiers, event.modifierFlags) else { return event }
+            guard Fonts.isBiggerKey(event.charactersIgnoringModifiers, event.modifierFlags) else {
+                return TermView.handle(event) ? nil : event
+            }
             Fonts.adjustSize(by: 1)
             return nil
         }
@@ -1234,3 +1414,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert
     }
 }
+
+
