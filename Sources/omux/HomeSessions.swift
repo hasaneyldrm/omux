@@ -156,7 +156,8 @@ private struct HomeSessionTile: View {
                         + Text(" · " + detail(rt)).foregroundStyle(.secondary))
                         .font(.system(size: 10.5)).lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                SessionPowerButton(tab: entry.tab, presence: presence, rowHovered: hovering).frame(height: 30)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)

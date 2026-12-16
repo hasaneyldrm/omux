@@ -66,6 +66,34 @@ struct PresenceDot: View {
     }
 }
 
+/// The one button at the end of a session's row: stop while it is on, start while it is off.
+/// Stop is always there, faint until the pointer is on the row; start only shows under it.
+struct SessionPowerButton: View {
+    @EnvironmentObject var store: Store
+    let tab: TabItem
+    let presence: SessionPresence
+    let rowHovered: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let on = presence.isOn
+        Button { if on { store.turnOff(tab.id) } else { store.start(tab.id) } } label: {
+            Image(systemName: on ? "stop.fill" : "play.fill")
+                .font(.system(size: 8))
+                .foregroundStyle(hovering ? (on ? Palette.error : .primary) : .secondary)
+                .frame(width: 22, height: 22)
+                .background(hovering ? (on ? Palette.error : .primary).opacity(0.16) : .primary.opacity(rowHovered ? 0.08 : 0.04), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(rowHovered || hovering ? 1 : on ? 0.6 : 0)
+        .onHover { hovering = $0 }
+        .help(!on ? "Start or continue this session"
+              : store.provider(of: tab) == .shell ? "Interrupt (Ctrl-C)" : "Stop this session. The conversation is kept.")
+        .accessibilityLabel(on ? "Stop \(tab.name)" : "Start \(tab.name)")
+    }
+}
+
 /// How many sessions are in each state.
 struct SessionCounts: Equatable {
     /// Waiting for an answer, failed, or finished and not looked at.
@@ -136,5 +164,23 @@ extension Store {
         guard let rt = runtime[tab.id], !rt.exited else { return false }
         return rt.statusState == .working || rt.statusState == .blocked || (rt.busy && rt.statusState == nil)
     }
+    /// Takes a session down from a list, one click: its agent quits and the conversation stays, to
+    /// be picked up with ▶. Work under way is lost with it, so that is asked about first. A plain
+    /// shell stays, and only what runs in it is interrupted.
+    func turnOff(_ id: UUID) {
+        guard let tab = tab(id), presence(tab).isOn else { return }
+        if provider(of: tab) == .shell { stop(id); return }
+        if Self.asksBeforeTurningOff(presence(tab)) {
+            let alert = NSAlert()
+            alert.messageText = "Stop “\(tab.name)”?"
+            alert.informativeText = "It is in the middle of something, which ends here. The conversation is kept and can be continued."
+            alert.addButton(withTitle: "Stop Session")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        kill(id)
+        clearAttention(id)
+    }
+    nonisolated static func asksBeforeTurningOff(_ presence: SessionPresence) -> Bool { presence == .working || presence == .needsYou }
     func counts(_ tabs: [TabItem]) -> SessionCounts { SessionCounts(tabs.map(presence)) }
 }

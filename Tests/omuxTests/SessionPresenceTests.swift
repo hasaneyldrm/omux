@@ -52,4 +52,8 @@ final class SessionPresenceTests: XCTestCase {
         try "{}".write(to: url, atomically: true, encoding: .utf8)
         XCTAssertNil(TranscriptDates.lastMessage(in: url))
     }
+
+    func testStoppingAsksOnlyWhenWorkWouldBeLost() {
+        XCTAssertEqual(SessionPresence.allCases.filter(Store.asksBeforeTurningOff), [.needsYou, .working])
+    }
 }

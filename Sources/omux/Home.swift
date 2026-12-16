@@ -675,7 +675,7 @@ private struct HomeSessionRow: View {
                 }
                 Spacer(minLength: 6)
                 if buttons, rt.awaitsPermission { PermissionButtons(tabID: tab.id).controlSize(.small) }
-                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary).opacity(hovering ? 1 : 0)
+                SessionPowerButton(tab: tab, presence: presence, rowHovered: hovering)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)

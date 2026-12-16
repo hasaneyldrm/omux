@@ -287,6 +287,7 @@ extension Sidebar {
         case .group(let group):
             GroupHeader(group: group, inWorkspace: shownWorkspace != nil)
                 .padding(.horizontal, 10)
+                .modifier(ProjectCard(on: shownWorkspace != nil, top: true, bottom: endsCard(row, in: all)))
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(ProjectMark.hue(group.name).opacity(drag.spot == .intoProject(group.id) ? 0.18 : 0))
                     .padding(.horizontal, 4))
@@ -299,14 +300,17 @@ extension Sidebar {
                 }, perform: perform))
         case .tab(let tab, let groupID):
             sessionRow(tab, groupID: groupID, nested: false)
+                .modifier(ProjectCard(on: shownWorkspace != nil, bottom: endsCard(row, in: all)))
         case .nested(let tab, let groupID):
             sessionRow(tab, groupID: groupID, nested: true)
+                .modifier(ProjectCard(on: shownWorkspace != nil, bottom: endsCard(row, in: all)))
         case .shells(let groupID, let tabs, let expanded):
             StackRow(title: "Idle shells", count: tabs.count, expanded: expanded) {
                 if expanded { expandedShells.remove(groupID) } else { expandedShells.insert(groupID) }
             }
             .padding(.leading, 4)
             .padding(.horizontal, 10)
+            .modifier(ProjectCard(on: shownWorkspace != nil, bottom: endsCard(row, in: all)))
             .help(tabs.map(\.name).joined(separator: ", "))
             .contextMenu {
                 Button(expanded ? "Stack idle shells" : "Show idle shells") {
@@ -347,6 +351,13 @@ extension Sidebar {
         }
     }
 
+    /// Whether the row is the last of its project, where the project's card closes.
+    private func endsCard(_ row: SidebarRow, in all: [SidebarRow]) -> Bool {
+        guard let index = all.firstIndex(where: { $0.id == row.id }), index + 1 < all.count else { return true }
+        if case .group = all[index + 1] { return true }
+        return false
+    }
+
     @ViewBuilder
     private func sessionRow(_ tab: TabItem, groupID: UUID, nested: Bool) -> some View {
         let selected = store.selectedTabID == tab.id
@@ -360,16 +371,8 @@ extension Sidebar {
                         Rectangle().fill(.primary.opacity(0.12)).frame(width: 1).padding(.leading, 12)
                     }
             } else if shownWorkspace != nil {
-                // Under its project's header, along a line in the project's colour.
-                TabRow(tab: tab)
-                    .padding(.leading, 14)
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(ProjectMark.hue(store.groups.first { $0.id == groupID }?.name ?? "").opacity(0.35))
-                            .frame(width: 2)
-                            .padding(.leading, 4)
-                            .padding(.vertical, 2)
-                    }
+                // In its project's card, the dot under the middle of the project's mark.
+                TabRow(tab: tab).padding(.leading, 4)
             } else {
                 TabRow(tab: tab).padding(.leading, rail ? 2 : 8)
             }
@@ -424,6 +427,28 @@ extension Sidebar {
             default:
                 break
             }
+        }
+    }
+}
+
+/// One row's part of the card that holds a project with its sessions. The rows are separate in
+/// the list, so each draws its own slice: the header rounds the top, the last row the bottom.
+private struct ProjectCard: ViewModifier {
+    let on: Bool
+    var top = false
+    let bottom: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .padding(.bottom, bottom ? 5 : 0)
+                .background(.primary.opacity(0.045), in: UnevenRoundedRectangle(
+                    topLeadingRadius: top ? 11 : 0, bottomLeadingRadius: bottom ? 11 : 0,
+                    bottomTrailingRadius: bottom ? 11 : 0, topTrailingRadius: top ? 11 : 0, style: .continuous))
+                .padding(.horizontal, 4)
+                .padding(.top, top ? 8 : 0)
+        } else {
+            content
         }
     }
 }
@@ -671,7 +696,7 @@ final class TranscriptDates {
     }
 }
 
-/// When a session was last used, for its row: "Today 14:32", "Yesterday 09:10", "Tuesday 16 Nov
+/// When a session was last used, for its row: "Today 14:32", "Yesterday 09:10", "Tue 16 Nov
 /// 14:32", in the Mac's language.
 enum LastUsed {
     private static let relative: DateFormatter = {
@@ -687,7 +712,7 @@ enum LastUsed {
         let time = date.formatted(date: .omitted, time: .shortened)
         if calendar.isDateInToday(date) || calendar.isDateInYesterday(date) { return "\(relative.string(from: date)) \(time)" }
         let sameYear = calendar.isDate(date, equalTo: Date(), toGranularity: .year)
-        let day = sameYear ? date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+        let day = sameYear ? date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
                            : date.formatted(.dateTime.day().month(.abbreviated).year())
         return "\(day) \(time)"
     }
@@ -812,24 +837,11 @@ struct TabRow: View {
                 }
             }
             Spacer(minLength: 4)
-            // Centred on the name line, like the status dot, whatever follows below the name.
-            ZStack {
-                if hovering {
-                    // Only while there is something to interrupt: an open agent at its prompt has nothing.
-                    if store.canInterrupt(tab) {
-                        Button { store.stop(tab.id) } label: { Image(systemName: "stop.fill").font(.system(size: 8)) }
-                            .buttonStyle(IconButtonStyle(size: 18))
-                            .help("Interrupt (Ctrl-C)")
-                    } else if !presence.isOn {
-                        Button { store.start(tab.id) } label: { Image(systemName: "play.fill").font(.system(size: 8)) }
-                            .buttonStyle(IconButtonStyle(size: 18))
-                            .help("Start or continue this session")
-                    }
-                } else if rt.needsAttention {
-                    Image(systemName: "bell.fill").font(.caption).foregroundStyle(Palette.needs)
-                }
-            }
-            .frame(height: 18)
+            // Beside the name and the line under it, whatever follows below them.
+            SessionPowerButton(tab: tab, presence: presence, rowHovered: hovering)
+                .frame(height: compact ? 18 : 33)
+                .padding(.leading, -8)
+                .padding(.trailing, -4)
         }
         .buttonStyle(.plain)
         .opacity(rt.exited && !hovering ? 0.55 : 1)
@@ -856,9 +868,9 @@ struct GroupHeader: View {
         if inWorkspace { workspaceBody } else { plainBody }
     }
 
-    /// Among a workspace's projects: the project's own coloured mark, its name over its
-    /// folder, and how many of its sessions wait, work and are open. A hairline above
-    /// sets it apart from the project before.
+    /// Among a workspace's projects: the top of the project's card, one line with its coloured
+    /// mark, its name and its folder. The counts show only when the rows below don't say it
+    /// themselves: folded, or more than one session.
     private var workspaceBody: some View {
         let hue = ProjectMark.hue(group.name)
         let counts = store.counts(group.tabs)
@@ -872,24 +884,23 @@ struct GroupHeader: View {
                 .background(hue.opacity(hovering ? 0.26 : 0.16), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 // A small tilt and lift under the pointer.
                 .scaleEffect(hovering ? 1.06 : 1)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    if store.renamingID == group.id {
-                        RenameField(initial: group.name) { store.rename(group.id, to: $0) }
-                    } else {
-                        Text(group.name)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    if let host = group.host, group.isRemote { MachineBadge(host: host) }
-                }
-                if let directory = group.directory, !directory.isEmpty {
-                    Text(directory.tildeAbbreviated)
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
+            if store.renamingID == group.id {
+                RenameField(initial: group.name) { store.rename(group.id, to: $0) }
+            } else {
+                Text(group.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+            if let host = group.host, group.isRemote { MachineBadge(host: host) }
+            // The folder itself says nothing new when it is named like the project.
+            if let folder = group.directory.map({ ($0 as NSString).lastPathComponent }), !folder.isEmpty,
+               folder.localizedCaseInsensitiveCompare(group.name) != .orderedSame {
+                // Whole or not at all: a narrow list has no room for half a name.
+                ViewThatFits(in: .horizontal) {
+                    Text(folder).font(.system(size: 10.5)).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                    Color.clear.frame(width: 0, height: 1)
                 }
             }
             Spacer(minLength: 4)
@@ -902,15 +913,16 @@ struct GroupHeader: View {
                 .help(group.isCollapsed ? "Show sessions" : "Hide sessions")
                 Button { store.newTab(in: group.id, command: "") } label: { Image(systemName: "plus").font(.system(size: 9, weight: .semibold)) }
                     .help("New shell in \(group.name)")
-            } else if !group.tabs.isEmpty {
+            } else if group.tabs.count > 1 || (group.isCollapsed && !group.tabs.isEmpty) {
                 CountChips(counts: counts)
             }
         }
         .buttonStyle(IconButtonStyle(size: 18))
         .foregroundStyle(.secondary)
-        .padding(.top, 12)
-        .padding(.bottom, 2)
-        .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.06)).frame(height: 1).padding(.top, 2) }
+        .frame(height: 24)
+        .padding(.top, 7)
+        .padding(.bottom, 3)
+        .help(group.directory?.tildeAbbreviated ?? group.name)
         .opacity(counts.on == 0 && !hovering ? 0.75 : 1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -1084,7 +1096,7 @@ struct TabMenu: View {
         Divider()
         Button("Interrupt (Ctrl-C)") { store.stop(tab.id) }
         Button("Restart Session") { store.restart(tab.id) }
-        Button("Kill Session") { store.kill(tab.id) }
+        Button("Stop Session") { store.turnOff(tab.id) }.disabled(!store.presence(tab).isOn)
         Button("Close Session", role: .destructive) { store.requestClose(tab.id) }
     }
 }

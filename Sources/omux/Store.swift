@@ -1630,7 +1630,7 @@ final class Store: ObservableObject {
         if !isWatching(id) { update(id) { $0.needsAttention = true } }
     }
 
-    private func clearAttention(_ id: UUID) {
+    func clearAttention(_ id: UUID) {
         update(id) { $0.hasActivity = false; $0.needsAttention = false }
         Notifier.shared.clear(tabID: id)
     }
