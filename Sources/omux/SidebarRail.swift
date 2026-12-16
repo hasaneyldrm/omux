@@ -449,6 +449,7 @@ struct RailWorkspaceTitle: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .help(counts.text)
+                StopIdleButton(tabs: projects.flatMap(\.tabs)).padding(.top, 2)
             }
         }
         .id(name)

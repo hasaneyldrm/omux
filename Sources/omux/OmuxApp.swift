@@ -51,6 +51,8 @@ enum Prefs {
     static let darkTheme = "darkTheme"
     static let lightTheme = "lightTheme"
     static let autoResume = "autoResume"
+    /// Minutes an agent may sit idle and out of sight before it is stopped; 0 for never. 60 by default.
+    static let stopIdleAfter = "stopIdleAfter"
     static let showFiles = "showFiles"
     static let showSidebar = "showSidebar"
     static let filesByDate = "filesByDate"
@@ -94,7 +96,7 @@ enum Prefs {
     static let transcriptTimestamps = "transcriptTimestamps"
 
     static let all = [confirmQuit, showFolderPath, usageInterval, theme, followSystemAppearance, darkTheme, lightTheme,
-                      autoResume, showFiles, showSidebar, filesByDate,
+                      autoResume, stopIdleAfter, showFiles, showSidebar, filesByDate,
                       filesBrowserCollapsed, previewWrapLines, panelTab, fontFamily, fontSize,
                       notifyNeedsYou, notifyDone, notifyPrograms, cliEnabled, openLinksIn, homeEnabled, playAgent, startWithoutHistory, bypassPermissions,
                       sessionView, previewStopped, accent, transcriptFont, transcriptSize, transcriptWidth, transcriptDensity, transcriptBubbles, transcriptTimestamps]
@@ -465,6 +467,7 @@ private struct SessionSettings: View {
     @AppStorage(Prefs.playAgent) private var playAgent = "claude"
     @AppStorage(Prefs.startWithoutHistory) private var startWithoutHistory = "fresh"
     @AppStorage(Prefs.autoResume) private var autoResume = false
+    @AppStorage(Prefs.stopIdleAfter) private var stopIdleAfter = 60
     @AppStorage(Prefs.bypassPermissions) private var bypassPermissions = false
     @AppStorage(Prefs.cliEnabled) private var cliEnabled = true
 
@@ -494,8 +497,15 @@ private struct SessionSettings: View {
                     Text("Continues the folder's latest conversation").tag("continue")
                 }
                 SettingNote("Continuing runs claude --continue. Codex always starts fresh. ▶ in a plain shell of a project that has conversations resumes the latest one either way.")
-                Toggle("Resume agent sessions at launch", isOn: $autoResume)
-                SettingNote("Off: restored sessions stay stopped until you press ▶. Clicking one only opens its shell.")
+                Toggle("Resume an agent session when you open it", isOn: $autoResume)
+                SettingNote("After a launch nothing runs until you open it. Off: a session stays stopped until you press ▶, and clicking it only opens its shell.")
+                Picker("Stop idle agents after", selection: $stopIdleAfter) {
+                    Text("30 minutes").tag(30)
+                    Text("1 hour").tag(60)
+                    Text("4 hours").tag(240)
+                    Text("Never").tag(0)
+                }
+                SettingNote("An agent at its prompt, out of sight, with nothing running in the background. Its conversation is kept; text typed at its prompt but not sent is not.")
                 Toggle("Start Claude Code in bypass permissions mode", isOn: $bypassPermissions)
                 SettingNote("Runs claude --permission-mode bypassPermissions, so Claude Code never asks before it edits files or runs commands. Use it only in folders you trust. A command that sets its own permission mode keeps it. Applies to sessions started after the change.")
             }

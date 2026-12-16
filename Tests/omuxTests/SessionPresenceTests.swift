@@ -19,8 +19,8 @@ final class SessionPresenceTests: XCTestCase {
     func testOffSaysWhy() {
         var paused = TabRuntime(exited: true)
         paused.dormant = true
-        XCTAssertEqual(SessionPresence(paused, live: false).label(paused), "Paused")
-        XCTAssertEqual(SessionPresence.off.label(TabRuntime(exited: true)), "Stopped")
+        XCTAssertEqual(SessionPresence(paused, live: false).label(paused), "Off")
+        XCTAssertEqual(SessionPresence.off.label(TabRuntime(exited: true)), "Off")
         XCTAssertEqual(SessionPresence.off.label(TabRuntime()), "Shell")
     }
 
@@ -51,6 +51,19 @@ final class SessionPresenceTests: XCTestCase {
         XCTAssertEqual(date.timeIntervalSince1970, 1_795_627_146.68, accuracy: 0.01)
         try "{}".write(to: url, atomically: true, encoding: .utf8)
         XCTAssertNil(TranscriptDates.lastMessage(in: url))
+    }
+
+    func testTheIdleClockStartsOverAfterUse() {
+        let a = UUID(), b = UUID(), start = Date(timeIntervalSince1970: 0), later = start + 600
+        let first = IdleSessions.updated([:], resting: [a, b], now: start)
+        let used = IdleSessions.updated(first, resting: [a], now: later)
+        XCTAssertEqual(used, [a: start])
+        XCTAssertEqual(IdleSessions.updated(used, resting: [a, b], now: later), [a: start, b: later])
+    }
+
+    func testACommandInTheBackgroundIsAShellAndAnMCPServerIsNot() {
+        XCTAssertTrue(["zsh", "-zsh", "bash", "sh"].allSatisfy(Store.isShellProcess))
+        XCTAssertFalse(["claude", "uv", "python", "node", "caffeinate"].contains(where: Store.isShellProcess))
     }
 
     func testStoppingAsksOnlyWhenWorkWouldBeLost() {

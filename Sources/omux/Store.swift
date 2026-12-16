@@ -44,6 +44,9 @@ final class Store: ObservableObject {
             guard let id = selectedTabID else { return }
             // Going to a session leaves Home, also when it is the session that was selected already.
             if HomeState.shared.shown { HomeState.shared.shown = false }
+            if id != oldValue, resting.remove(id) != nil, runtime[id]?.exited == true {
+                terminals.removeValue(forKey: id)?.removeFromSuperview()
+            }
             if let maximized = maximizedID, maximized != id { maximizedID = nil }
             DispatchQueue.main.async { [weak self] in
                 self?.clearAttention(id)
@@ -221,16 +224,14 @@ final class Store: ObservableObject {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.showWelcome = true }
             }
         }
-        if UserDefaults.standard.bool(forKey: Prefs.autoResume) {
-            startAllSessions()
-        } else {
-            // Restored tabs stay dormant until selected (shell) or played (claude).
-            for entry in allTabs {
-                var rt = TabRuntime(exited: true)
-                rt.dormant = true
-                runtime[entry.tab.id] = rt
-            }
+        // Restored tabs stay dormant until shown, which resumes an agent if Settings says so and
+        // opens its shell otherwise. Not all at once: a dozen idle agents take a gigabyte.
+        for entry in allTabs {
+            var rt = TabRuntime(exited: true)
+            rt.dormant = true
+            runtime[entry.tab.id] = rt
         }
+        IdleSessions.shared.start()
     }
 
     // MARK: Lookup
@@ -284,8 +285,9 @@ final class Store: ObservableObject {
     func terminal(for tabID: UUID) -> TermView? {
         if let view = terminals[tabID] { return view }
         guard let loc = location(of: tabID) else { return nil }
-        return makeTerminal(tab: groups[loc.group].tabs[loc.tab], group: groups[loc.group],
-                            command: UserDefaults.standard.bool(forKey: Prefs.autoResume) ? nil : "")
+        let resumes = UserDefaults.standard.bool(forKey: Prefs.autoResume)
+        if resumes { resumedAt[tabID] = Date() }
+        return makeTerminal(tab: groups[loc.group].tabs[loc.tab], group: groups[loc.group], command: resumes ? nil : "")
     }
 
     /// The live view for a running tab; nil for a dormant or exited one. Starts nothing.
@@ -460,7 +462,7 @@ final class Store: ObservableObject {
         maximizedID = nil
     }
 
-    /// Sessions brought back at launch that have done nothing since. Coming up is not use: it
+    /// Sessions brought back by opening them that have done nothing since. Coming up is not use: it
     /// must not date the session, flag it as changed or move its project.
     private var resumedAt: [UUID: Date] = [:]
 
@@ -481,19 +483,16 @@ final class Store: ObservableObject {
         }
     }
 
-    private func startAllSessions() {
-        let all = allTabs
-        let ordered = all.filter { $0.tab.id == selectedTabID } + all.filter { $0.tab.id != selectedTabID }
-        var delay: TimeInterval = 0
-        for entry in ordered {
-            let id = entry.tab.id
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.terminals[id] == nil, let loc = self.location(of: id) else { return }
-                self.resumedAt[id] = Date()
-                _ = self.makeTerminal(tab: self.groups[loc.group].tabs[loc.tab], group: self.groups[loc.group])
-            }
-            delay += 0.25
-        }
+    /// Sessions stopped while on screen: the next time they are opened they resume, as after a launch.
+    private var resting: Set<UUID> = []
+
+    /// After a session was stopped from a list: its dead terminal goes, so opening it resumes it.
+    /// One that is on screen keeps it until you come back to it, or it would start again at once.
+    func putAway(_ id: UUID) {
+        guard !shownIDs.contains(id) else { resting.insert(id); return }
+        resting.remove(id)
+        terminals.removeValue(forKey: id)?.removeFromSuperview()
+        update(id) { $0.exited = true; $0.dormant = true }
     }
 
     @discardableResult
@@ -939,6 +938,12 @@ final class Store: ObservableObject {
         let pid = view.process.shellPid
         guard pid > 0 else { return false }
         return Self.descendantNames(of: pid).contains { Self.isAgentProcess($0) }
+    }
+
+    /// The names of what runs under the session's shell.
+    func processNames(under id: UUID) -> [String] {
+        guard let view = terminal(ifRunning: id), view.process.shellPid > 0 else { return [] }
+        return Self.descendantNames(of: view.process.shellPid)
     }
 
     nonisolated static func isAgentProcess(_ name: String) -> Bool {

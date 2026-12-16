@@ -65,7 +65,15 @@ struct HomeSessionsCard: View {
                 }
             }
         }
-        .overlay(alignment: .topTrailing) { HomeSessionLegend(counts: counts).padding(16) }
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 14) {
+                HomeSessionLegend(counts: counts)
+                StopIdleButton(tabs: all.flatMap { $0.entries.map(\.tab) })
+            }
+            .frame(height: 18)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+        }
     }
 }
 
@@ -152,9 +160,10 @@ private struct HomeSessionTile: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.tab.name).font(.system(size: 12, weight: presence.isOn ? .medium : .regular)).lineLimit(1)
                         .foregroundStyle(presence.isOn ? .primary : .secondary)
-                    (Text(presence.label(rt)).foregroundStyle(presence.color).fontWeight(presence.isOn ? .medium : .regular)
-                        + Text(" · " + detail(rt)).foregroundStyle(.secondary))
-                        .font(.system(size: 10.5)).lineLimit(1)
+                    HStack(spacing: 5) {
+                        StateLabel(presence: presence, text: presence.label(rt))
+                        Text(detail(rt)).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
                 SessionPowerButton(tab: entry.tab, presence: presence, rowHovered: hovering).frame(height: 30)

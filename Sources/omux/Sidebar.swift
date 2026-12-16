@@ -760,11 +760,12 @@ struct TabRow: View {
         }
     }
 
-    /// The state in its own colour, then the rest, quieter.
-    private func line(_ rt: TabRuntime, _ presence: SessionPresence, _ rest: [String?]) -> Text {
-        let rest = rest.compactMap { $0 }.map { " · " + $0 }.joined()
-        return Text(presence.label(rt)).fontWeight(presence.isOn ? .medium : .regular).foregroundStyle(presence.color)
-            + Text(rest).foregroundStyle(.secondary)
+    /// The state, then the rest, quieter.
+    private func line(_ rt: TabRuntime, _ presence: SessionPresence, _ rest: [String?]) -> some View {
+        HStack(spacing: 5) {
+            StateLabel(presence: presence, text: presence.label(rt))
+            Text(rest.compactMap { $0 }.joined(separator: " · ")).foregroundStyle(.secondary)
+        }
     }
 
     /// Drawn again whenever this session's live state changes; see `WithRuntime`.
@@ -844,7 +845,7 @@ struct TabRow: View {
                 .padding(.trailing, -4)
         }
         .buttonStyle(.plain)
-        .opacity(rt.exited && !hovering ? 0.55 : 1)
+        .opacity(!presence.isOn && !hovering ? (store.selectedTabID == tab.id ? 0.75 : 0.45) : 1)
         // A small nudge under the pointer.
         .offset(x: hovering ? 2 : 0)
         .animation(.spring(response: 0.25, dampingFraction: 0.65), value: hovering)

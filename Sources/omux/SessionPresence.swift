@@ -43,8 +43,29 @@ enum SessionPresence: Int, CaseIterable {
         case .finished: return "Finished"
         case .working: return "Working"
         case .open: return "Open"
-        // Restored at launch and not resumed yet is paused; a program that ended is stopped.
-        case .off: return rt.dormant ? "Paused" : rt.exited ? "Stopped" : "Shell"
+        case .off: return rt.exited ? "Off" : "Shell"
+        }
+    }
+}
+
+/// The state in words. What is on wears it as a filled label, what is off as plain grey text, so
+/// the two are told apart at a glance.
+struct StateLabel: View {
+    let presence: SessionPresence
+    let text: String
+    var size: CGFloat = 9.5
+
+    var body: some View {
+        if presence.isOn {
+            Text(text)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(presence.color)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(presence.color.opacity(0.17), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .fixedSize()
+        } else {
+            Text(text).font(.system(size: size + 1)).foregroundStyle(.secondary).fixedSize()
         }
     }
 }
@@ -180,6 +201,7 @@ extension Store {
         }
         kill(id)
         clearAttention(id)
+        putAway(id)
     }
     nonisolated static func asksBeforeTurningOff(_ presence: SessionPresence) -> Bool { presence == .working || presence == .needsYou }
     func counts(_ tabs: [TabItem]) -> SessionCounts { SessionCounts(tabs.map(presence)) }
