@@ -199,26 +199,24 @@ private struct ContinueProjectSessions: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(tab.name).font(.system(size: 13, weight: .medium))
                         HStack(spacing: 5) {
+                            let presence = store.presence(tab)
+                            StateLabel(presence: presence, text: presence.label(rt))
                             Text(provider.label)
                             if let branch = tab.worktree?.branch {
                                 Image(systemName: "arrow.triangle.branch")
                                 Text(branch).truncationMode(.middle)
                             }
-                            if let date = rt.lastActivity {
+                            if let date = LastUsed.date(tab, rt) {
                                 Text("·")
-                                Text(date, style: .relative).monospacedDigit()
+                                Text(LastUsed.text(date)).monospacedDigit()
                             }
                         }.foregroundStyle(WorkspaceStyle.muted)
                     }
                     Spacer(minLength: 0)
-                    if rt.statusState == .working {
-                        Text("Running").foregroundStyle(WorkspaceStyle.mint)
-                    } else if rt.exited {
-                        Text("Stopped").foregroundStyle(WorkspaceStyle.muted)
-                    } else {
-                        Text(rt.hasActivity || rt.statusState == .done ? "View update" : "Open session")
-                            .foregroundStyle(WorkspaceStyle.accent)
+                    if rt.hasActivity || rt.statusState == .done {
+                        Text("View update").foregroundStyle(WorkspaceStyle.accent)
                     }
+                    SessionPowerButton(tab: tab, presence: store.presence(tab), rowHovered: true)
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .medium))
                         .foregroundStyle(WorkspaceStyle.faint)
                 }

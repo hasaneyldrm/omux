@@ -158,3 +158,34 @@ struct CompanyNavigation: View {
         .overlay(alignment: .bottom) { WorkspaceStyle.hairline.frame(height: 1).padding(.horizontal, 8).offset(y: 4) }
     }
 }
+
+/// A project's pages as small tabs: Home and the tools it shows.
+struct ProjectPageLinks: View {
+    @EnvironmentObject private var store: Store
+    @ObservedObject private var home = HomeState.shared
+    @ObservedObject private var rail = RailState.shared
+    @ObservedObject private var settings = WorkspaceSettings.shared
+    let group: TabGroup
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach([WorkspacePage.overview] + settings.layout.visibleTools(in: group.id)) { page in
+                let selected = home.shown && !store.showStats && home.company == nil && !home.page.global
+                    && home.page.destination == page.destination && rail.shownGroupID == group.id
+                Button { store.browse(page, in: group) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: page.icon).font(.system(size: 10, weight: .medium))
+                        // Narrow column: the page on show says its name, the others their icon.
+                        if selected { Text(page == .overview ? "Home" : page.title).font(.system(size: 11, weight: .semibold)).fixedSize() }
+                    }
+                    .foregroundStyle(selected ? WorkspaceStyle.ink : WorkspaceStyle.muted)
+                    .padding(.horizontal, 7).frame(minWidth: 26).frame(height: 22)
+                    .background(selected ? WorkspaceStyle.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).help((page == .overview ? "Home" : page.title) + " · " + group.name)
+                    .accessibilityLabel(page == .overview ? "Home" : page.title)
+            }
+            Spacer(minLength: 0)
+        }.lineLimit(1)
+    }
+}

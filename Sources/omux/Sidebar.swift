@@ -323,8 +323,14 @@ extension Sidebar {
     fileprivate func rowView(_ row: SidebarRow, all: [SidebarRow]) -> some View {
         switch row {
         case .group(let group):
-            GroupHeader(group: group, inWorkspace: shownWorkspace != nil)
-                .padding(.horizontal, 10)
+            VStack(alignment: .leading, spacing: 4) {
+                GroupHeader(group: group, inWorkspace: shownWorkspace != nil)
+                    .padding(.horizontal, 10)
+                // In a workspace, the project on show offers its pages right under its name.
+                if shownWorkspace != nil, Persistence.workspaceEnabled, group.id == shownGroup?.id {
+                    ProjectPageLinks(group: group).padding(.leading, 41).padding(.trailing, 10).padding(.bottom, 3)
+                }
+            }
                 // Without cards, space says where a project starts.
                 .padding(.top, shownWorkspace != nil && Persistence.workspaceEnabled ? 10 : 0)
                 .modifier(ProjectCard(on: shownWorkspace != nil && !Persistence.workspaceEnabled, top: true, bottom: endsCard(row, in: all)))

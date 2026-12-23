@@ -182,6 +182,7 @@ struct WorkspaceActivity: View {
     let section: WorkspacePage
     var project: TabGroup?
     var full = false
+    @State private var showsStopped = false
     private var inbox: Bool { section == .inbox }
 
     private struct TaskRow: Identifiable {
@@ -199,12 +200,17 @@ struct WorkspaceActivity: View {
         }
         let count = entries.count + jobs.count
         let limit = full ? count : project == nil ? 5 : 3
+        // On the Agents page what is stopped waits behind a row, as on Home's board.
+        let stopped = full && !inbox ? tabs.filter { entry in
+            let provider = store.runtime[entry.tab.id]?.provider.flatMap { $0.isAgent ? $0 : nil } ?? entry.tab.resolvedProvider(in: entry.group)
+            return (project != nil || provider != .shell) && !store.presence(entry.tab).isOn
+        }.count : 0
         if project == nil || count > 0 {
-            activity(entries: entries, jobs: jobs, count: count, limit: limit)
+            activity(entries: entries, jobs: jobs, count: count, limit: limit, stopped: stopped)
         }
     }
 
-    private func activity(entries: [Session], jobs: [TaskRow], count: Int, limit: Int) -> some View {
+    private func activity(entries: [Session], jobs: [TaskRow], count: Int, limit: Int, stopped: Int = 0) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(inbox ? "Needs you" : full ? "Sessions and tasks" : "Agent activity")
@@ -247,6 +253,18 @@ struct WorkspaceActivity: View {
                         .font(.system(size: 13)).foregroundStyle(WorkspaceStyle.muted)
                         .padding(18).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                if stopped > 0 {
+                    WorkspaceStyle.hairline.frame(height: 1)
+                    Button { withAnimation(.easeOut(duration: 0.15)) { showsStopped.toggle() } } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                                .rotationEffect(.degrees(showsStopped ? 90 : 0)).frame(width: 10)
+                            Text(showsStopped ? "Hide \(stopped) stopped" : "Show \(stopped) stopped").monospacedDigit()
+                            Spacer(minLength: 0)
+                        }.font(.system(size: 12.5)).foregroundStyle(WorkspaceStyle.muted)
+                            .padding(.vertical, 12).padding(.horizontal, 4).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
             }.background {
                 if inbox || count == 0 { Color.clear.workspacePanel() }
             }
@@ -262,7 +280,9 @@ struct WorkspaceActivity: View {
             let provider = store.runtime[tab.id]?.provider.flatMap { $0.isAgent ? $0 : nil } ?? tab.resolvedProvider(in: entry.group)
             if store.runtime[tab.id]?.statusState == .working || children.list(tab.id, provider).contains(where: { !$0.finished }) {
                 active.append(entry)
-            } else if full && (project != nil || provider != .shell) { idle.append(entry) }
+            } else if full && (project != nil || provider != .shell) && (showsStopped || store.presence(tab).isOn) {
+                idle.append(entry)
+            }
         }
         return active + idle
     }
