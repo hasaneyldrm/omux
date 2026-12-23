@@ -64,12 +64,18 @@ struct CoordinatorAccess: Codable, Equatable {
         let filtered: Bool
         let total: Int
 
-        init(_ groups: [TabGroup], filter: String) {
+        /// `workspaces`: their order on the rail, for the list.
+        init(_ groups: [TabGroup], filter: String, workspaces: [String] = []) {
             let local = groups.filter { CoordinatorAccess.localFolder($0) != nil }
             let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
             total = local.count
             filtered = !query.isEmpty
-            projects = filtered ? local.filter { $0.name.localizedCaseInsensitiveContains(query) } : local
+            // A workspace's name finds all its projects; the list goes workspace by workspace.
+            let matches = filtered ? local.filter {
+                $0.name.localizedCaseInsensitiveContains(query) || $0.workspace?.localizedCaseInsensitiveCompare(query) == .orderedSame
+            } : local
+            let order = (workspaces + matches.compactMap(\.workspace)).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            projects = order.flatMap { name in matches.filter { $0.workspace == name } } + matches.filter { $0.workspace == nil }
         }
 
         func apply(_ mode: Mode, to draft: inout CoordinatorAccess) {

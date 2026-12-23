@@ -71,7 +71,9 @@ struct HomeSessionsCard: View {
                 StopIdleButton(tabs: all.flatMap { $0.entries.map(\.tab) })
             }
             .frame(height: 18)
-            .padding(.horizontal, 16)
+            // In the workspace's dashboard the card's own menu is in that corner.
+            .padding(.leading, 16)
+            .padding(.trailing, Persistence.workspaceEnabled ? 44 : 16)
             .padding(.top, 14)
         }
     }

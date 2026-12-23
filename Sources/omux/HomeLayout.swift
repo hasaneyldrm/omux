@@ -1,10 +1,11 @@
 import SwiftUI
 
 enum HomeWidget: String, CaseIterable, Codable, Identifiable {
-    case waiting, working, todos, workflows, pulls, projects, today, week, limits, models, tools
+    case sessions, waiting, working, todos, workflows, pulls, projects, today, week, limits, models, tools
     var id: Self { self }
     var title: String {
         switch self {
+        case .sessions: "Sessions"
         case .waiting: "Needs you"
         case .working: "Agent activity"
         case .todos: "To do"
@@ -20,6 +21,7 @@ enum HomeWidget: String, CaseIterable, Codable, Identifiable {
     }
     var icon: String {
         switch self {
+        case .sessions: "rectangle.stack"
         case .waiting: "bell"
         case .working: "bolt"
         case .todos: "checklist"
@@ -41,8 +43,9 @@ enum HomeZone: String, CaseIterable, Codable {
 
 struct HomeLayout: Codable, Equatable {
     // Preserve saved layouts while giving new workspaces a calmer starting point.
-    static let workspace = HomeLayout(zones: [.top: [.waiting, .working], .left: [.todos], .right: [.workflows]])
+    static let workspace = HomeLayout(zones: [.top: [.sessions, .waiting, .working], .left: [.todos], .right: [.workflows]])
     var zones: [HomeZone: [HomeWidget]] = [
+        .top: [.sessions],
         .left: [.waiting, .working, .todos, .workflows, .pulls, .projects],
         .right: [.today, .week, .limits, .models], .bottom: [.tools]
     ]
@@ -60,6 +63,18 @@ struct HomeLayout: Codable, Equatable {
         list.insert(card, at: index)
         zones[zone] = list
     }
+    /// The sessions board came after layouts were first saved: it goes on top of a saved one
+    /// once, and stays where it is put after that, hidden included.
+    static func withSessions(_ saved: Self?, defaults: UserDefaults = .standard) -> Self {
+        guard var layout = saved else { defaults.set(true, forKey: sessionsKey); return .workspace }
+        if !defaults.bool(forKey: sessionsKey) {
+            defaults.set(true, forKey: sessionsKey)
+            if layout.zone(of: .sessions) == nil { layout.place(.sessions, in: .top, before: layout.zones[.top]?.first) }
+        }
+        return layout
+    }
+    static let sessionsKey = "homeLayout.sessionsAdded"
+
     static func load(_ data: Data) -> Self {
         guard let saved = try? JSONDecoder().decode(Self.self, from: data),
               (0.35...0.65).contains(saved.split) else { return Self() }

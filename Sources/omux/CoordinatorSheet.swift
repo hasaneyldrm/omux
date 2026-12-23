@@ -52,7 +52,7 @@ struct CoordinatorSheet: View {
             if activity {
                 jobList
             } else {
-                let selection = CoordinatorAccess.Selection(store.groups, filter: filter)
+                let selection = CoordinatorAccess.Selection(store.groups, filter: filter, workspaces: store.workspaceNames)
                 Text("Read includes conversations, notes and workflows. Control also starts agents, sends prompts and edits boards. Trust the agent and its tools before granting access.")
                     .fixedSize(horizontal: false, vertical: true).foregroundStyle(WorkspaceStyle.muted)
                 if selection.total > 6 || !filter.isEmpty {
@@ -67,7 +67,10 @@ struct CoordinatorSheet: View {
                             Text(selection.filtered ? "No matching projects" : "No local projects")
                                 .foregroundStyle(WorkspaceStyle.muted).frame(height: 56)
                         }
-                        ForEach(selection.projects) { project in
+                        ForEach(Array(selection.projects.enumerated()), id: \.element.id) { index, project in
+                            if project.workspace != (index > 0 ? selection.projects[index - 1].workspace : nil) {
+                                companyHeader(project.workspace ?? "Other projects", in: selection)
+                            }
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 10) {
                                     WorkspaceProjectIcon(group: project, size: 23)
@@ -133,6 +136,22 @@ struct CoordinatorSheet: View {
         }
         .font(.system(size: 12)).padding(22).frame(width: 526)
         .background(WorkspaceStyle.background)
+    }
+
+    /// Above a workspace's projects: its name, and what sets them all at once.
+    private func companyHeader(_ name: String, in selection: CoordinatorAccess.Selection) -> some View {
+        let projects = selection.projects.filter { ($0.workspace ?? "Other projects") == name }
+        return HStack(spacing: 6) {
+            Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(WorkspaceStyle.muted)
+            Text("\(projects.count)").font(.system(size: 11).monospacedDigit()).foregroundStyle(.tertiary)
+            Spacer()
+            ForEach(CoordinatorAccess.Mode.allCases, id: \.self) { mode in
+                Button(mode.rawValue) { for project in projects { draft.set(mode, for: project) } }
+                    .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(WorkspaceStyle.muted)
+                    .help("Set every project in \(name) to \(mode.rawValue)")
+            }
+        }
+        .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
     }
 
     private func selectAll(_ selection: CoordinatorAccess.Selection) -> some View {

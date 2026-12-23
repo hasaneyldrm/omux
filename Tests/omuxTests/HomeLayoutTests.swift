@@ -10,7 +10,7 @@ final class HomeLayoutTests: XCTestCase {
         layout.split = 0.42
         XCTAssertEqual(layout.zones[.left]?.first, .today)
         XCTAssertEqual(layout.zones[.bottom], [.week, .tools])
-        XCTAssertEqual(layout.zones[.top], [.waiting])
+        XCTAssertEqual(layout.zones[.top], [.sessions, .waiting])
         XCTAssertEqual(layout.zones.values.flatMap { $0 }.count, HomeWidget.allCases.count)
         XCTAssertEqual(HomeLayout.load(try JSONEncoder().encode(layout)), layout)
     }

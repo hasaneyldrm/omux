@@ -44,7 +44,7 @@ final class HomeState: ObservableObject {
     @Published var step: UUID?
     @Published var editingLayout = false
     // Keep the decoded layout in memory throughout drags and window resizes.
-    @Published var layout = UserDefaults.standard.data(forKey: "homeLayout.v1").map(HomeLayout.load) ?? .workspace {
+    @Published var layout = HomeLayout.withSessions(UserDefaults.standard.data(forKey: "homeLayout.v1").map(HomeLayout.load)) {
         didSet {
             if let data = try? JSONEncoder().encode(layout) { UserDefaults.standard.set(data, forKey: "homeLayout.v1") }
         }
@@ -453,6 +453,7 @@ struct HomeView: View {
     @ViewBuilder private func dashboardCard(_ card: HomeWidget) -> some View {
         Group {
             switch card {
+            case .sessions: HomeSessionsCard(columns: home.layout.zone(of: .sessions) == .top || home.layout.zone(of: .sessions) == .bottom ? 4 : 2)
             case .waiting: WorkspaceActivity(section: .inbox)
             case .working: WorkspaceActivity(section: .agents)
             case .todos: todo

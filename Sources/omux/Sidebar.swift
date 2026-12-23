@@ -65,11 +65,8 @@ struct Sidebar: View {
         railState.shownGroup(in: store.groups, selected: store.selectedGroup)
     }
 
-    /// The workspace the list shows: the one of the project on show. Only on omux's own rail:
-    /// the workspace rail has no such marks.
-    private var shownWorkspace: String? {
-        rail && !Persistence.workspaceEnabled ? (railState.shownWorkspace ?? shownGroup?.workspace) : nil
-    }
+    /// The workspace the list shows: the one of the project on show.
+    private var shownWorkspace: String? { rail ? (railState.shownWorkspace ?? shownGroup?.workspace) : nil }
 
     /// The shown project's rows with its header first, so the end of the list knows its last project; the list leaves the header out.
     /// For a workspace, every project of it, each with its header.
@@ -268,7 +265,7 @@ struct Sidebar: View {
             // project, onto a project's or a workspace's mark on the rail.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if Persistence.workspaceEnabled {
+                    if Persistence.workspaceEnabled, shownWorkspace == nil {
                         WorkspaceNavigation(group: shownGroup, rail: rail).padding(.bottom, 2)
                     }
                     ForEach(shown) { row in
@@ -279,7 +276,7 @@ struct Sidebar: View {
                     if let name = shownWorkspace {
                         WorkspaceSetup(name: name, empty: store.projects(inWorkspace: name).isEmpty)
                     }
-                    if Persistence.workspaceEnabled, rail, let group = shownGroup {
+                    if Persistence.workspaceEnabled, rail, shownWorkspace == nil, let group = shownGroup {
                         WorkspaceSessionLinks(group: group, archive: true)
                     }
                     // Below the last row: a session goes last in the last project shown; in a
@@ -1157,6 +1154,10 @@ struct GroupMenu: View {
     var body: some View {
         let workspace = Persistence.workspaceEnabled && layout == "rail"
         let movable = workspace ? WorkspaceSettings.shared.layout.arranged(store.groups).filter { $0.pinned == group.pinned } : store.groups
+        if Persistence.workspaceEnabled {
+            Button("Open Home") { store.browse(.overview, in: group) }
+            Divider()
+        }
         Button("New Session") { store.newTab(in: group.id) }
         Button("New Session in Worktree…") { store.newWorktreeGroupID = group.id }
         Button("New Shell") { store.newTab(in: group.id, command: "") }

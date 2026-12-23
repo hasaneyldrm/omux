@@ -152,7 +152,7 @@ final class WorkspaceTests: XCTestCase {
 
     func testWorkspaceKeepsSavedWidgetChoices() throws {
         var layout = HomeLayout.workspace
-        XCTAssertEqual(layout.zones[.top], [.waiting, .working])
+        XCTAssertEqual(layout.zones[.top], [.sessions, .waiting, .working])
         layout.place(.week, in: .left)
         layout.place(.todos, in: nil)
         XCTAssertEqual(HomeLayout.load(try JSONEncoder().encode(layout)), layout)

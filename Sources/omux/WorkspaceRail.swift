@@ -74,7 +74,8 @@ struct WorkspaceRail: View {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 5) {
-                            WorkspaceProjects(shownID: project?.id, named: wide)
+                            WorkspaceCompanies(named: wide)
+                            WorkspaceProjects(shownID: rail.shownWorkspace == nil ? project?.id : nil, named: wide)
                             Button { store.openFolderPanel() } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "plus").font(.system(size: 13))
@@ -90,6 +91,7 @@ struct WorkspaceRail: View {
                                     Button("Open Folder as Project…") { store.openFolderPanel() }
                                     Button("New Project…") { store.newGroup() }
                                     Button("New Remote Project…") { store.showRemoteProject = true }
+                                    Button("New Workspace") { rail.showWorkspace(store.newWorkspace(), in: store) }
                                 }
                         }.padding(.vertical, 8)
                     }.onChange(of: project?.id, initial: true) { _, id in
@@ -214,7 +216,8 @@ private struct WorkspaceProjects: View {
     @State private var destination: UUID?
 
     var body: some View {
-        let groups = settings.layout.arranged(store.groups)
+        // Projects in a workspace are under its mark.
+        let groups = settings.layout.arranged(store.groups).filter { $0.workspace == nil }
         let divider = groups.first?.pinned == true ? groups.first(where: { !$0.pinned })?.id : nil
         ForEach(groups) { group in
             if group.id == divider { WorkspaceStyle.hairline.frame(height: 1).padding(.vertical, 3) }

@@ -213,3 +213,26 @@ final class HeadquartersTests: XCTestCase {
         XCTAssertEqual(approval.single("reject_once")?.id, "c")
     }
 }
+
+final class HeadquartersWorkspaceTests: XCTestCase {
+    func testAWorkspaceNameFindsItsProjectsInRailOrder() {
+        var a = TabGroup(name: "web", directory: "/tmp"); a.workspace = "HJ"
+        var b = TabGroup(name: "api", directory: "/tmp"); b.workspace = "ITB"
+        var c = TabGroup(name: "app", directory: "/tmp"); c.workspace = "HJ"
+        let loose = TabGroup(name: "notes", directory: "/tmp")
+        let all = CoordinatorAccess.Selection([a, b, loose, c], filter: "", workspaces: ["ITB", "HJ"])
+        XCTAssertEqual(all.projects.map(\.name), ["api", "web", "app", "notes"])
+        XCTAssertEqual(CoordinatorAccess.Selection([a, b, loose, c], filter: "hj").projects.map(\.name), ["web", "app"])
+    }
+
+    func testTheSessionsBoardJoinsASavedDashboardOnce() {
+        let defaults = UserDefaults(suiteName: "omux-home-\(UUID())")!
+        var saved = HomeLayout()
+        saved.place(.sessions, in: nil)
+        let first = HomeLayout.withSessions(saved, defaults: defaults)
+        XCTAssertEqual(first.zones[.top]?.first, .sessions)
+        var hidden = first
+        hidden.place(.sessions, in: nil)
+        XCTAssertNil(HomeLayout.withSessions(hidden, defaults: defaults).zone(of: .sessions))
+    }
+}
