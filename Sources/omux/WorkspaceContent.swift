@@ -217,6 +217,10 @@ struct WorkspaceActivity: View {
                     Text("\(count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
                         .frame(minWidth: 18, minHeight: 18).background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
                 }
+                if count == 0 && !full {
+                    Text(inbox ? "All caught up" : "No active work").font(.system(size: 12.5)).foregroundStyle(WorkspaceStyle.muted)
+                        .padding(.leading, 4)
+                }
                 Spacer(minLength: 0)
                 if !full {
                     Button(inbox ? "Open inbox  →" : "All agents  →") { store.browse(section) }
@@ -238,7 +242,7 @@ struct WorkspaceActivity: View {
                             .padding(.leading, 48).padding(.bottom, 10)
                     }
                 }
-                if count == 0 {
+                if count == 0 && full {
                     Label(inbox ? "All caught up" : "No active work", systemImage: inbox ? "checkmark.circle" : "waveform")
                         .font(.system(size: 13)).foregroundStyle(WorkspaceStyle.muted)
                         .padding(18).frame(maxWidth: .infinity, alignment: .leading)

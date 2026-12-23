@@ -255,7 +255,7 @@ struct Sidebar: View {
             // The card starts under the window's buttons, which lie over this column's corner.
             VStack(spacing: 0) {
             if let name = shownWorkspace {
-                RailWorkspaceTitle(name: name)
+                if Persistence.workspaceEnabled { CompanyNavigation(name: name) } else { RailWorkspaceTitle(name: name) }
             } else if !Persistence.workspaceEnabled, rail, let group = shownGroup {
                 RailProjectTitle(group: group)
             }
@@ -325,7 +325,9 @@ extension Sidebar {
         case .group(let group):
             GroupHeader(group: group, inWorkspace: shownWorkspace != nil)
                 .padding(.horizontal, 10)
-                .modifier(ProjectCard(on: shownWorkspace != nil, top: true, bottom: endsCard(row, in: all)))
+                // Without cards, space says where a project starts.
+                .padding(.top, shownWorkspace != nil && Persistence.workspaceEnabled ? 10 : 0)
+                .modifier(ProjectCard(on: shownWorkspace != nil && !Persistence.workspaceEnabled, top: true, bottom: endsCard(row, in: all)))
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(ProjectMark.hue(group.name).opacity(drag.spot == .intoProject(group.id) ? 0.18 : 0))
                     .padding(.horizontal, 4))
@@ -338,17 +340,17 @@ extension Sidebar {
                 }, perform: perform))
         case .tab(let tab, let groupID):
             sessionRow(tab, groupID: groupID, nested: false)
-                .modifier(ProjectCard(on: shownWorkspace != nil, bottom: endsCard(row, in: all)))
+                .modifier(ProjectCard(on: shownWorkspace != nil && !Persistence.workspaceEnabled, bottom: endsCard(row, in: all)))
         case .nested(let tab, let groupID):
             sessionRow(tab, groupID: groupID, nested: true)
-                .modifier(ProjectCard(on: shownWorkspace != nil, bottom: endsCard(row, in: all)))
+                .modifier(ProjectCard(on: shownWorkspace != nil && !Persistence.workspaceEnabled, bottom: endsCard(row, in: all)))
         case .shells(let groupID, let tabs, let expanded):
             StackRow(title: "Idle shells", count: tabs.count, expanded: expanded) {
                 if expanded { expandedShells.remove(groupID) } else { expandedShells.insert(groupID) }
             }
             .padding(.leading, 4)
             .padding(.horizontal, 10)
-            .modifier(ProjectCard(on: shownWorkspace != nil, bottom: endsCard(row, in: all)))
+            .modifier(ProjectCard(on: shownWorkspace != nil && !Persistence.workspaceEnabled, bottom: endsCard(row, in: all)))
             .help(tabs.map(\.name).joined(separator: ", "))
             .contextMenu {
                 Button(expanded ? "Stack idle shells" : "Show idle shells") {

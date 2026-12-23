@@ -210,23 +210,30 @@ struct HeadquartersView: View {
         }
     }
 
-    /// The workspaces with local projects, each with how many it has.
+    /// The workspaces with local projects, as cards: what HQ can be given, company by company.
     @ViewBuilder private var workspaces: some View {
-        let rows = store.workspaceNames.map { ($0, store.projects(inWorkspace: $0).filter { CoordinatorAccess.localFolder($0) != nil }.count) }
-            .filter { $0.1 > 0 }
+        let rows = store.workspaceNames.map { name in
+            (name, store.projects(inWorkspace: name).filter { CoordinatorAccess.localFolder($0) != nil })
+        }.filter { !$0.1.isEmpty }
         if !rows.isEmpty {
-            VStack(spacing: 0) {
-                ForEach(rows, id: \.0) { name, count in
-                    if name != rows.first?.0 { WorkspaceStyle.hairline.frame(height: 1) }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                ForEach(rows, id: \.0) { name, projects in
+                    let counts = store.counts(projects.flatMap(\.tabs))
                     HStack(spacing: 10) {
-                        CompanyIcon(name: name, projects: count, size: 22)
-                        Text(name).fontWeight(.medium).lineLimit(1)
+                        CompanyIcon(name: name, projects: projects.count, size: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name).fontWeight(.semibold).lineLimit(1)
+                            Text((projects.count == 1 ? "1 project" : "\(projects.count) projects") + (counts.on > 0 ? " · \(counts.on) open" : ""))
+                                .font(.system(size: 11)).foregroundStyle(WorkspaceStyle.muted).lineLimit(1)
+                        }
                         Spacer(minLength: 0)
-                        Text(count == 1 ? "1 project" : "\(count) projects").foregroundStyle(WorkspaceStyle.muted).monospacedDigit()
-                    }.padding(.horizontal, 12).frame(height: 40)
+                    }
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(WorkspaceStyle.well, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(WorkspaceStyle.hairline))
+                    .help(projects.map(\.name).joined(separator: ", "))
                 }
-            }.background(WorkspaceStyle.well, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(WorkspaceStyle.hairline))
+            }
         }
     }
 

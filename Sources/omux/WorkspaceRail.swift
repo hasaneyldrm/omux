@@ -122,6 +122,7 @@ struct WorkspaceRail: View {
 
     private func link(_ page: WorkspacePage) -> some View {
         let selected = home.shown && (home.page == page || (page == .workspace && home.page == .agents)) && !store.showStats
+            && (page != .workspace || home.company == nil)
         return Button { store.browse(page) } label: {
             HStack(spacing: 8) {
                 Image(systemName: page.icon).font(.system(size: 16, weight: selected ? .medium : .regular))

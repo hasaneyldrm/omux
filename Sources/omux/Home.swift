@@ -21,6 +21,8 @@ final class HomeState: ObservableObject {
     /// Home is on show in place of the session.
     @Published var shown = false
     @Published var page = WorkspacePage.workspace
+    /// The workspace Home is about, or nil for every project.
+    @Published var company: String?
     private let defaults: UserDefaults?
     private static let workflowKey = "workflowNavigation.v1"
     @Published var workflows: WorkflowNavigation {
@@ -434,7 +436,7 @@ struct HomeView: View {
             let width = max(230, min(WorkspaceStyle.maxWidth, geometry.size.width) - inset * 2)
             ScrollView {
                 VStack(alignment: .leading, spacing: min(34, inset * 0.72)) {
-                    WorkspaceHero(project: nil, width: width, inset: inset)
+                    WorkspaceHero(project: nil, company: home.company, width: width, inset: inset)
                     if let notice = home.notice {
                         Text(notice).font(.callout).foregroundStyle(Palette.needs)
                     }
@@ -453,7 +455,8 @@ struct HomeView: View {
     @ViewBuilder private func dashboardCard(_ card: HomeWidget) -> some View {
         Group {
             switch card {
-            case .sessions: HomeSessionsCard(columns: home.layout.zone(of: .sessions) == .top || home.layout.zone(of: .sessions) == .bottom ? 4 : 2)
+            case .sessions: HomeSessionsCard(columns: home.layout.zone(of: .sessions) == .top || home.layout.zone(of: .sessions) == .bottom ? 4 : 2,
+                                             company: home.company)
             case .waiting: WorkspaceActivity(section: .inbox)
             case .working: WorkspaceActivity(section: .agents)
             case .todos: todo

@@ -111,11 +111,30 @@ struct WorkspaceHero: View {
     @ObservedObject private var rail = RailState.shared
     @ObservedObject private var hub = FlowHub.shared
     let project: TabGroup?
+    var company: String? = nil
     let width: CGFloat
     let inset: CGFloat
 
+    /// The sessions the numbers are about: the project's, the workspace's, or all.
+    private var tabs: [TabItem] {
+        if let project { return project.tabs }
+        if let company { return store.projects(inWorkspace: company).flatMap(\.tabs) }
+        return store.groups.flatMap(\.tabs)
+    }
+
+    /// The project a prompt goes to: in a workspace's Home, one of its projects.
+    private var target: TabGroup? {
+        if let project { return project }
+        if let company {
+            let projects = store.projects(inWorkspace: company)
+            if let shown = store.workspaceGroup, projects.contains(where: { $0.id == shown.id }) { return shown }
+            return projects.max { store.lastActivity($0) < store.lastActivity($1) }
+        }
+        return store.workspaceGroup
+    }
+
     var body: some View {
-        let sessions = (project?.tabs ?? store.groups.flatMap(\.tabs)).compactMap { store.runtime[$0.id] }
+        let sessions = tabs.compactMap { store.runtime[$0.id] }
         let active = sessions.lazy.filter { $0.statusState == .working }.count
         let waiting = sessions.lazy.filter(\.needsDecision).count + hub.flows.reduce(0) {
             $0 + (project == nil || $1.project == project?.id ? $1.steps.lazy.filter { $0.phase.needsDecision }.count : 0)
@@ -124,13 +143,18 @@ struct WorkspaceHero: View {
         let title = min(42, max(25, height * 0.26))
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
-                Text(project?.name ?? "What’s next, \(WorkspaceStyle.name)?")
+                HStack(spacing: 12) {
+                    if project == nil, let company {
+                        CompanyIcon(name: company, projects: store.projects(inWorkspace: company).count, size: title * 0.95)
+                    }
+                    Text(project?.name ?? company ?? "What’s next, \(WorkspaceStyle.name)?")
+                }
                     .font(.system(size: title, weight: .semibold)).tracking(-title * 0.049)
                     .lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(WorkspaceStyle.ink)
                 Text(summary(active: active, waiting: waiting))
                     .font(.system(size: min(15, height * 0.115))).foregroundStyle(WorkspaceStyle.muted)
             }.frame(height: height)
-            if let group = project ?? store.workspaceGroup {
+            if let group = target {
                 WorkspaceComposer(group: group, global: project == nil).id(group.id)
             } else {
                 Button("Open a folder to start", systemImage: "folder.badge.plus") { store.openFolderPanel() }
@@ -149,7 +173,7 @@ struct WorkspaceHero: View {
 extension WorkspaceHero {
     /// Working, open and off, as on the rail and the sessions board, then what waits for you.
     fileprivate func summary(active: Int, waiting: Int) -> String {
-        let counts = store.counts(project?.tabs ?? store.groups.flatMap(\.tabs))
+        let counts = store.counts(tabs)
         var parts = counts.total == 0 ? ["No sessions yet"] : [
             "\(max(active, counts.working)) working", "\(counts.open) open", "\(counts.off) off"
         ]

@@ -5,13 +5,17 @@ struct HomeSessionsCard: View {
     @EnvironmentObject var store: Store
     /// How many columns fit side by side.
     let columns: Int
+    /// In a workspace's Home: a column for each of its projects.
+    var company: String? = nil
 
     private struct Column: Identifiable {
         let name: String
         /// nil for the projects that are in no workspace.
         let workspace: String?
         let entries: [Entry]
-        var id: String { workspace.map { "w:" + $0 } ?? "loose" }
+        /// In a workspace's Home, the project the column is.
+        var project: TabGroup? = nil
+        var id: String { project.map { "p:" + $0.id.uuidString } ?? workspace.map { "w:" + $0 } ?? "loose" }
     }
 
     struct Entry: Identifiable {
@@ -36,6 +40,11 @@ struct HomeSessionsCard: View {
     }
 
     private var all: [Column] {
+        if let company {
+            return store.projects(inWorkspace: company)
+                .map { Column(name: $0.name, workspace: nil, entries: entries([$0]), project: $0) }
+                .filter { !$0.entries.isEmpty }
+        }
         let named = store.workspaceNames.map { Column(name: $0, workspace: $0, entries: entries(store.projects(inWorkspace: $0))) }
         let loose = Column(name: named.isEmpty ? "Projects" : "Other projects", workspace: nil, entries: entries(store.groups.filter { $0.workspace == nil }))
         return (named + [loose]).filter { !$0.entries.isEmpty }
@@ -92,7 +101,7 @@ struct HomeSessionsCard: View {
                     ForEach(0..<across, id: \.self) { offset in
                         if start + offset < all.count {
                             let column = all[start + offset]
-                            HomeSessionColumn(name: column.name, workspace: column.workspace, entries: column.entries).id(column.id)
+                            HomeSessionColumn(name: column.name, workspace: column.workspace, project: column.project, entries: column.entries).id(column.id)
                         } else {
                             Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
                         }
@@ -131,6 +140,7 @@ private struct HomeSessionColumn: View {
     @EnvironmentObject var store: Store
     let name: String
     let workspace: String?
+    var project: TabGroup? = nil
     let entries: [HomeSessionsCard.Entry]
     @State private var showsOff = false
 
@@ -139,7 +149,9 @@ private struct HomeSessionColumn: View {
         let off = entries.filter { !$0.presence.isOn }
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 7) {
-                if let workspace, Persistence.workspaceEnabled {
+                if let project {
+                    WorkspaceProjectIcon(group: project, size: 18)
+                } else if let workspace, Persistence.workspaceEnabled {
                     CompanyIcon(name: workspace, projects: 1, size: 18)
                 }
                 Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
@@ -151,14 +163,21 @@ private struct HomeSessionColumn: View {
             .padding(.horizontal, 8)
             .padding(.bottom, 4)
             .contentShape(Rectangle())
-            .onTapGesture { if let workspace { RailState.shared.showWorkspace(workspace, in: store) } }
+            .onTapGesture {
+                if let project { store.switchProject(project) }
+                else if let workspace { store.browseCompany(workspace) }
+            }
             Hairline().padding(.horizontal, 8).padding(.bottom, 3)
-            ForEach(on) { HomeSessionTile(entry: $0) }
-            if !off.isEmpty {
+            ForEach(on) { HomeSessionTile(entry: $0, inProject: project != nil) }
+            // A project's column lists its last few at once; a workspace's folds what is off.
+            let shownOff = showsOff ? off : project != nil ? Array(off.prefix(3)) : []
+            ForEach(shownOff) { HomeSessionTile(entry: $0, inProject: project != nil) }
+            if off.count > shownOff.count || (showsOff && project == nil) || (showsOff && off.count > 3) {
                 Button { withAnimation(.easeOut(duration: 0.15)) { showsOff.toggle() } } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.right").font(.system(size: 7.5, weight: .bold)).rotationEffect(.degrees(showsOff ? 90 : 0)).frame(width: 8)
-                        Text(showsOff ? "Hide \(off.count) off" : "Show \(off.count) off").font(.system(size: 11).monospacedDigit())
+                        Text(showsOff ? "Hide" : shownOff.isEmpty ? "Show \(off.count) off" : "\(off.count - shownOff.count) more off")
+                            .font(.system(size: 11).monospacedDigit())
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(.secondary)
@@ -168,7 +187,6 @@ private struct HomeSessionColumn: View {
                 }
                 .buttonStyle(.plain)
                 .help(showsOff ? "Hide the sessions that are off" : "Show the sessions that are off")
-                if showsOff { ForEach(off) { HomeSessionTile(entry: $0) } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -180,6 +198,8 @@ private struct HomeSessionColumn: View {
 private struct HomeSessionTile: View {
     @EnvironmentObject var store: Store
     let entry: HomeSessionsCard.Entry
+    /// Under its project's heading: the project need not be said again.
+    var inProject = false
     @State private var hovering = false
 
     var body: some View {
@@ -217,6 +237,6 @@ private struct HomeSessionTile: View {
         case .needsYou, .failed, .working: more = rt.statusDetail
         default: more = entry.used.map(LastUsed.text)
         }
-        return [entry.group.name, more].compactMap { $0 }.joined(separator: " · ")
+        return [inProject ? nil : entry.group.name, more].compactMap { $0 }.joined(separator: " · ")
     }
 }

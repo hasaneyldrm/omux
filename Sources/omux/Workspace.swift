@@ -165,10 +165,18 @@ extension Store {
             home.workflows.visit(page, project: id, flow: flow)
         }
         home.showWorkflowList = false
+        home.company = nil
         home.step = step
         home.page = page.destination
         home.shown = true
         showStats = false
+    }
+
+    /// Home for one workspace: its projects, its sessions, its numbers.
+    func browseCompany(_ name: String) {
+        browse(.workspace)
+        homeState.company = name
+        RailState.shared.shownWorkspace = name
     }
 
     func switchProject(_ project: TabGroup) {

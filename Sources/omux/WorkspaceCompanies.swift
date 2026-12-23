@@ -13,7 +13,7 @@ struct WorkspaceCompanies: View {
         ForEach(store.workspaceNames, id: \.self) { name in
             let projects = store.projects(inWorkspace: name)
             let counts = store.counts(projects.flatMap(\.tabs))
-            let active = rail.shownWorkspace == name && !home.shown && !store.showStats
+            let active = rail.shownWorkspace == name && (!home.shown || home.company == name) && !store.showStats
             Button { rail.showWorkspace(name, in: store) } label: {
                 HStack(spacing: 6) {
                     CompanyIcon(name: name, projects: projects.count)
@@ -94,5 +94,67 @@ struct CompanyIcon: View {
         }
         .frame(width: size, height: size + (layers > 0 ? step * CGFloat(layers) : 0), alignment: .bottom)
         .offset(y: layers > 0 ? step * CGFloat(layers) / 2 : 0)
+    }
+}
+
+/// Above a workspace's projects in the new UI: its name with a menu to switch workspaces, its
+/// counts, and a link to its Home, as a project has above its sessions.
+struct CompanyNavigation: View {
+    @EnvironmentObject private var store: Store
+    @ObservedObject private var home = HomeState.shared
+    let name: String
+
+    var body: some View {
+        let projects = store.projects(inWorkspace: name)
+        let counts = store.counts(projects.flatMap(\.tabs))
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                if store.renamingWorkspace == name {
+                    WorkspaceNameField(name: name)
+                } else {
+                    Button { store.browseCompany(name) } label: {
+                        Text(name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            .foregroundStyle(WorkspaceStyle.ink).frame(height: 26).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Open \(name)'s Home")
+                        .simultaneousGesture(TapGesture(count: 2).onEnded { store.renamingWorkspace = name })
+                    Menu {
+                        ForEach(store.workspaceNames, id: \.self) { other in
+                            Button(other) { RailState.shared.showWorkspace(other, in: store) }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary).frame(width: 22, height: 24).contentShape(Rectangle())
+                    }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        .help("Switch workspace")
+                }
+                Spacer(minLength: 0)
+                StopIdleButton(tabs: projects.flatMap(\.tabs))
+                Menu { WorkspaceMenu(name: name) } label: {
+                    Image(systemName: "ellipsis").frame(width: ProjectSidebarLayout.action, height: 24)
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .foregroundStyle(.secondary).help("Workspace actions")
+            }
+            .padding(.horizontal, ProjectSidebarLayout.padding).frame(height: 32)
+            .contextMenu { WorkspaceMenu(name: name) }
+            Text(counts.total > 0 ? counts.text : projects.count == 1 ? "1 project" : "\(projects.count) projects")
+                .font(.system(size: 11)).foregroundStyle(WorkspaceStyle.muted).lineLimit(1)
+                .padding(.horizontal, ProjectSidebarLayout.padding).padding(.bottom, 8)
+            let selected = home.shown && home.company == name && !store.showStats
+            Button { store.browseCompany(name) } label: {
+                HStack(spacing: ProjectSidebarLayout.gap) {
+                    Image(systemName: WorkspacePage.overview.icon)
+                        .font(.system(size: 13, weight: .medium)).frame(width: ProjectSidebarLayout.icon)
+                        .foregroundStyle(selected ? WorkspaceStyle.accent : WorkspaceStyle.muted)
+                    Text("Home").font(.system(size: 13, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? WorkspaceStyle.ink : WorkspaceStyle.text)
+                    Spacer(minLength: 0)
+                }.padding(.horizontal, ProjectSidebarLayout.padding).frame(height: 34).contentShape(Rectangle())
+            }.buttonStyle(WorkspaceLinkStyle(selected: selected))
+                .accessibilityAddTraits(selected ? .isSelected : []).help("Home · " + name)
+            Text("Projects").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, ProjectSidebarLayout.padding).padding(.top, 10)
+        }
+        .padding(.horizontal, 4).padding(.top, 9)
+        .overlay(alignment: .bottom) { WorkspaceStyle.hairline.frame(height: 1).padding(.horizontal, 8).offset(y: 4) }
     }
 }
