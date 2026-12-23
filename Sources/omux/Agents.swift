@@ -319,8 +319,7 @@ struct AgentDot: View {
     }
 }
 
-/// Indented rows under a session in the sidebar: every agent of the selected session,
-/// and agents that need you in any session.
+/// Keep running children visible when another session is selected.
 struct AgentRows: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var slice: AgentMonitor.Slice

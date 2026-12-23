@@ -4,6 +4,15 @@ import AppKit
 /// a small PNG copy kept in omux's own folder, so moving or deleting the original does not
 /// empty the rail.
 enum ProjectIcons {
+    /// "acme-web" → "AW", "infra" → "IN", "My Project" → "MP". A name that is already an
+    /// abbreviation in capitals stays whole up to three characters: "ITB", not "IT".
+    static func initials(_ name: String) -> String {
+        if (2...3).contains(name.count), name.allSatisfy({ $0.isUppercase || $0.isNumber }) { return name }
+        let words = name.split { !$0.isLetter && !$0.isNumber }.filter { !$0.isEmpty }
+        let letters = words.count >= 2 ? words.prefix(2).compactMap(\.first).map(String.init).joined() : String(name.filter { $0.isLetter || $0.isNumber }.prefix(2))
+        return letters.isEmpty ? "·" : letters.uppercased()
+    }
+
     /// The longest side of a stored picture, in pixels: twice the tile, so it stays sharp on Retina.
     static let side: CGFloat = 128
 
