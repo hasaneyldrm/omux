@@ -193,8 +193,9 @@ struct HeadquartersView: View {
                                     ForEach(SessionProvider.allCases.filter(\.isAgent)) { Text($0.label).tag($0) }
                                 }.labelsHidden()
                             }
-                            Text("Choose which projects this agent can read or control. Access starts off for every project.")
+                            Text("Choose which projects this agent can read or control. Access starts off for every project; you can set a whole workspace at once.")
                                 .font(.callout).foregroundStyle(WorkspaceStyle.muted).fixedSize(horizontal: false, vertical: true)
+                            workspaces
                             Button("Connect projects…", systemImage: "plus") {
                                 do {
                                     let hq = try Headquarters.prepare(agent: agent, existing: store.headquarters)
@@ -206,6 +207,26 @@ struct HeadquartersView: View {
                     }.font(.system(size: 13)).padding(20).frame(maxWidth: .infinity, alignment: .leading).workspacePanel()
                 }.frame(maxWidth: 470).padding(24).frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
+        }
+    }
+
+    /// The workspaces with local projects, each with how many it has.
+    @ViewBuilder private var workspaces: some View {
+        let rows = store.workspaceNames.map { ($0, store.projects(inWorkspace: $0).filter { CoordinatorAccess.localFolder($0) != nil }.count) }
+            .filter { $0.1 > 0 }
+        if !rows.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(rows, id: \.0) { name, count in
+                    if name != rows.first?.0 { WorkspaceStyle.hairline.frame(height: 1) }
+                    HStack(spacing: 10) {
+                        CompanyIcon(name: name, projects: count, size: 22)
+                        Text(name).fontWeight(.medium).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(count == 1 ? "1 project" : "\(count) projects").foregroundStyle(WorkspaceStyle.muted).monospacedDigit()
+                    }.padding(.horizontal, 12).frame(height: 40)
+                }
+            }.background(WorkspaceStyle.well, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(WorkspaceStyle.hairline))
         }
     }
 
@@ -232,7 +253,8 @@ private struct HQActivity: View {
     let access: CoordinatorAccess
 
     var body: some View {
-        let groups = store.groups.filter { access.mode($0) != .off }
+        let connected = store.groups.filter { access.mode($0) != .off }
+        let groups = CoordinatorAccess.Selection(connected, filter: "", local: false, workspaces: store.workspaceNames).projects
         let jobs = hub.state.jobs.filter { $0.owner == owner }.sorted {
             if ($0.state == .review) != ($1.state == .review) { return $0.state == .review }
             return $0.changed > $1.changed
@@ -240,7 +262,14 @@ private struct HQActivity: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Connected projects · \(groups.count)").font(.headline)
-                ForEach(groups) { group in
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    if group.workspace != (index > 0 ? groups[index - 1].workspace : nil) {
+                        HStack(spacing: 6) {
+                            if let name = group.workspace { CompanyIcon(name: name, projects: 1, size: 16) }
+                            Text(group.workspace ?? "Other projects").font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(WorkspaceStyle.muted)
+                        }.padding(.top, index > 0 ? 4 : 0)
+                    }
                     let sessions = group.tabs.compactMap { store.runtime[$0.id] }
                     let waiting = sessions.lazy.filter(\.needsDecision).count
                     let working = sessions.lazy.filter { $0.statusState == .working }.count

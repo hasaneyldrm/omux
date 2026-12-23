@@ -65,8 +65,8 @@ struct CoordinatorAccess: Codable, Equatable {
         let total: Int
 
         /// `workspaces`: their order on the rail, for the list.
-        init(_ groups: [TabGroup], filter: String, workspaces: [String] = []) {
-            let local = groups.filter { CoordinatorAccess.localFolder($0) != nil }
+        init(_ groups: [TabGroup], filter: String, local only: Bool = true, workspaces: [String] = []) {
+            let local = only ? groups.filter { CoordinatorAccess.localFolder($0) != nil } : groups
             let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
             total = local.count
             filtered = !query.isEmpty

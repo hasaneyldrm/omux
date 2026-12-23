@@ -60,31 +60,39 @@ struct WorkspaceCompanies: View {
     }
 }
 
-/// A workspace's mark: its initials on a stack of cards, one behind it per project up to two.
-private struct CompanyIcon: View {
+/// A workspace's mark: its initials on a tile, with the edges of up to two more cards above it,
+/// one per project, so it reads as a stack and not as a project.
+struct CompanyIcon: View {
     let name: String
     let projects: Int
+    var size: CGFloat = 27
 
     var body: some View {
         let hue = ProjectMark.hue(name)
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        ZStack {
-            ForEach((0..<min(projects, 2)).reversed(), id: \.self) { depth in
-                let step = CGFloat(depth + 1)
-                shape.fill(WorkspaceStyle.navigation)
-                    .overlay(shape.fill(hue.opacity(0.10 + 0.05 * (2 - step))))
-                    .overlay(shape.strokeBorder(hue.opacity(0.28 + 0.12 * (2 - step)), lineWidth: 1))
-                    .offset(x: step * 2.5, y: -step * 2.5)
+        let radius = size * 0.28
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let layers = min(projects - 1, 2)
+        let step = max(2, size * 0.1)
+        ZStack(alignment: .bottom) {
+            ForEach(Array((0..<max(0, layers)).reversed()), id: \.self) { depth in
+                let inset = CGFloat(depth + 1) * size * 0.12
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(hue.opacity(depth == 0 ? 0.34 : 0.18))
+                    .frame(width: size - inset * 2, height: size)
+                    .offset(y: -CGFloat(depth + 1) * step)
             }
             shape.fill(WorkspaceStyle.navigation)
-                .overlay(shape.fill(hue.opacity(0.2)))
-                .overlay(shape.strokeBorder(hue.opacity(0.55), lineWidth: 1))
-            Text(ProjectIcons.initials(name))
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .foregroundStyle(hue)
+                .overlay(shape.fill(hue.opacity(0.18)))
+                .overlay(shape.strokeBorder(hue.opacity(0.5), lineWidth: 1))
+                .overlay {
+                    Text(ProjectIcons.initials(name))
+                        .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 2)
+                        .foregroundStyle(hue)
+                }
+                .frame(width: size, height: size)
         }
-        .frame(width: 27, height: 27)
-        .offset(x: -2, y: 2)
+        .frame(width: size, height: size + (layers > 0 ? step * CGFloat(layers) : 0), alignment: .bottom)
+        .offset(y: layers > 0 ? step * CGFloat(layers) / 2 : 0)
     }
 }

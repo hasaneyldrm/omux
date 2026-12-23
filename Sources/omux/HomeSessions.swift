@@ -44,37 +44,61 @@ struct HomeSessionsCard: View {
     var body: some View {
         let all = all
         let counts = SessionCounts(all.flatMap { $0.entries.map(\.presence) })
+        if Persistence.workspaceEnabled {
+            section(all, counts: counts)
+        } else {
+            HomeCard(title: "Sessions", icon: "rectangle.stack", count: 0, tint: .secondary) {
+                if all.isEmpty { HomeEmpty(text: "No sessions yet.") } else { board(all) }
+            }
+            .overlay(alignment: .topTrailing) {
+                controls(all, counts: counts).padding(.horizontal, 16).padding(.top, 14)
+            }
+        }
+    }
+
+    /// On the workspace dashboard: a heading like the sections under it, then the board on a panel.
+    private func section(_ all: [Column], counts: SessionCounts) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Text("Sessions").font(.system(size: 18, weight: .semibold)).tracking(-0.5).foregroundStyle(WorkspaceStyle.ink)
+                Text("\(counts.on)").font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(WorkspaceStyle.muted)
+                    .frame(minWidth: 18, minHeight: 18).background(WorkspaceStyle.muted.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                    .help("\(counts.on) open of \(counts.total)")
+                Spacer(minLength: 8)
+                // The card's own menu is in the corner.
+                controls(all, counts: counts).padding(.trailing, 34)
+            }.lineLimit(1).frame(height: 29)
+            Group {
+                if all.isEmpty {
+                    Label("No sessions yet", systemImage: "rectangle.stack").font(.system(size: 13))
+                        .foregroundStyle(WorkspaceStyle.muted).frame(maxWidth: .infinity, alignment: .leading)
+                } else { board(all) }
+            }.padding(12).workspacePanel()
+        }
+    }
+
+    private func controls(_ all: [Column], counts: SessionCounts) -> some View {
+        HStack(spacing: 14) {
+            HomeSessionLegend(counts: counts)
+            StopIdleButton(tabs: all.flatMap { $0.entries.map(\.tab) })
+        }.frame(height: 18)
+    }
+
+    private func board(_ all: [Column]) -> some View {
         let across = max(1, min(columns, all.count))
-        HomeCard(title: "Sessions", icon: "rectangle.stack", count: 0, tint: .secondary) {
-            if all.isEmpty {
-                HomeEmpty(text: "No sessions yet.")
-            } else {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(Array(stride(from: 0, to: all.count, by: across)), id: \.self) { start in
-                        HStack(alignment: .top, spacing: 16) {
-                            ForEach(0..<across, id: \.self) { offset in
-                                if start + offset < all.count {
-                                    let column = all[start + offset]
-                                    HomeSessionColumn(name: column.name, workspace: column.workspace, entries: column.entries).id(column.id)
-                                } else {
-                                    Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
-                                }
-                            }
+        return VStack(alignment: .leading, spacing: 18) {
+            ForEach(Array(stride(from: 0, to: all.count, by: across)), id: \.self) { start in
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(0..<across, id: \.self) { offset in
+                        if start + offset < all.count {
+                            let column = all[start + offset]
+                            HomeSessionColumn(name: column.name, workspace: column.workspace, entries: column.entries).id(column.id)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
                         }
                     }
                 }
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            HStack(spacing: 14) {
-                HomeSessionLegend(counts: counts)
-                StopIdleButton(tabs: all.flatMap { $0.entries.map(\.tab) })
-            }
-            .frame(height: 18)
-            // In the workspace's dashboard the card's own menu is in that corner.
-            .padding(.leading, 16)
-            .padding(.trailing, Persistence.workspaceEnabled ? 44 : 16)
-            .padding(.top, 14)
         }
     }
 }
@@ -115,9 +139,13 @@ private struct HomeSessionColumn: View {
         let off = entries.filter { !$0.presence.isOn }
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 7) {
+                if let workspace, Persistence.workspaceEnabled {
+                    CompanyIcon(name: workspace, projects: 1, size: 18)
+                }
                 Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(on.isEmpty ? "none open" : "\(on.count) of \(entries.count) open")
+                // When all are off the button under it says how many.
+                Text(on.isEmpty ? "" : "\(on.count) of \(entries.count) open")
                     .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1).layoutPriority(1)
             }
             .padding(.horizontal, 8)
@@ -130,7 +158,7 @@ private struct HomeSessionColumn: View {
                 Button { withAnimation(.easeOut(duration: 0.15)) { showsOff.toggle() } } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.right").font(.system(size: 7.5, weight: .bold)).rotationEffect(.degrees(showsOff ? 90 : 0)).frame(width: 8)
-                        Text("\(off.count) off").font(.system(size: 11).monospacedDigit())
+                        Text(showsOff ? "Hide \(off.count) off" : "Show \(off.count) off").font(.system(size: 11).monospacedDigit())
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(.secondary)

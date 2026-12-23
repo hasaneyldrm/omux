@@ -127,8 +127,7 @@ struct WorkspaceHero: View {
                 Text(project?.name ?? "What’s next, \(WorkspaceStyle.name)?")
                     .font(.system(size: title, weight: .semibold)).tracking(-title * 0.049)
                     .lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(WorkspaceStyle.ink)
-                Text("\(active) active \(active == 1 ? "session" : "sessions") · " +
-                     (waiting == 0 ? "No decisions waiting" : "\(waiting) \(waiting == 1 ? "decision" : "decisions") waiting"))
+                Text(summary(active: active, waiting: waiting))
                     .font(.system(size: min(15, height * 0.115))).foregroundStyle(WorkspaceStyle.muted)
             }.frame(height: height)
             if let group = project ?? store.workspaceGroup {
@@ -144,6 +143,18 @@ struct WorkspaceHero: View {
                                      startPoint: .top, endPoint: .bottom))
                 .offset(x: inset)
         }
+    }
+}
+
+extension WorkspaceHero {
+    /// Working, open and off, as on the rail and the sessions board, then what waits for you.
+    fileprivate func summary(active: Int, waiting: Int) -> String {
+        let counts = store.counts(project?.tabs ?? store.groups.flatMap(\.tabs))
+        var parts = counts.total == 0 ? ["No sessions yet"] : [
+            "\(max(active, counts.working)) working", "\(counts.open) open", "\(counts.off) off"
+        ]
+        parts.append(waiting == 0 ? "nothing waiting" : "\(waiting) waiting for you")
+        return parts.joined(separator: " · ")
     }
 }
 
