@@ -309,6 +309,12 @@ private struct TaskCard: View {
             HStack(spacing: 6) {
                 Text([card.id, card.request?.name.split(separator: " ").first.map(String.init)].compactMap { $0 }.joined(separator: " · "))
                 Spacer(minLength: 0)
+                if hovering, card.lane != .done, !state.busy, !runs.queue.contains(card.id) {
+                    Button { runs.move(card.id, to: .doing, store: store) } label: {
+                        Text(runs.session(card.id, in: store) == nil ? "Başlat" : "Devam ettir").font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(WorkspaceStyle.mint).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("Ajan arkada çalışır, bu sayfadan çıkmazsın")
+                }
                 if !card.comments.isEmpty { Text("\(card.comments.count) yorum") }
                 if card.lane != .done, !card.checks.isEmpty {
                     Text("\(card.checks.count(where: \.done))/\(card.checks.count)").monospacedDigit()
@@ -334,6 +340,7 @@ private struct TaskCard: View {
         }
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, open)
+        .accessibilityAction(named: "Başlat") { if card.lane != .done { runs.move(card.id, to: .doing, store: store) } }
     }
 }
 
@@ -360,7 +367,7 @@ private struct FolderMenu: View {
     }
 }
 
-/// Asked once, when a card is started and nothing says which folder it belongs to.
+/// Asked only when a card names a folder away from your projects, or there are no projects yet.
 private struct ChooseFolderSheet: View {
     @EnvironmentObject private var store: Store
     let id: String
@@ -368,6 +375,13 @@ private struct ChooseFolderSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("\(id) hangi klasörde yapılacak?").font(.system(size: 18, weight: .semibold))
             Text("Seçimin karta yazılır, aynı etiketli işlerde bir daha sorulmaz.").font(.system(size: 12.5)).foregroundStyle(WorkspaceStyle.muted)
+            if let folder = TaskRuns.shared.suggestion(for: id) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Kartta yazan: \((folder as NSString).abbreviatingWithTildeInPath)").font(.system(size: 13)).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Bu klasörde başlat") { TaskRuns.shared.choose(folder, for: id, start: true, store: store) }.buttonStyle(WorkspaceButton(primary: true)).fixedSize()
+                }
+            }
             HStack {
                 Menu("Klasör seç ve başlat") { FolderMenu { TaskRuns.shared.choose($0, for: id, start: true, store: store) } }.fixedSize()
                 Spacer()
@@ -599,7 +613,7 @@ private struct TaskSheet: View {
 
     /// The agent's side of it: what it is doing, where, and the way into its session.
     private func run(_ card: TaskBoardFile.Card) -> some View {
-        let state = runs.state(id, in: store), tab = runs.session(id, in: store), folder = runs.folder(of: id, in: store)
+        let state = runs.state(id, in: store), tab = runs.session(id, in: store), folder = tab == nil ? runs.suggestion(for: id) : runs.folder(of: id, in: store)
         return VStack(alignment: .leading, spacing: 12) {
             if tab != nil || card.lane == .doing { RunLabel(state: state) }
             HStack(spacing: 8) {
@@ -610,9 +624,13 @@ private struct TaskSheet: View {
             }
             fact("Çalışacağı klasör") {
                 if tab == nil {
-                    Menu(folder.map { ($0 as NSString).lastPathComponent } ?? "Seç") { FolderMenu { runs.choose($0, for: id, start: false, store: store) } }
+                    Menu(folder.map { ($0 as NSString).lastPathComponent } ?? "Ajan bulacak") { FolderMenu { runs.choose($0, for: id, start: false, store: store) } }
                 } else {
                     Text(folder.map { ($0 as NSString).lastPathComponent } ?? "")
+                }
+                if let folder {
+                    Text((folder as NSString).abbreviatingWithTildeInPath).font(.system(size: 11.5)).foregroundStyle(WorkspaceStyle.muted)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

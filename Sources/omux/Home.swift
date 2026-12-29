@@ -135,8 +135,9 @@ extension Store {
     /// Types a prompt into a session from outside it. An agent at its prompt takes it now; a
     /// stopped session is started the way ▶ does and gets it once its agent is up. `done` says
     /// whether it was typed; when it wasn't, the text is left in the session's message box.
-    /// `select` brings a session that has to be started to the front.
-    func deliver(_ text: String, to id: UUID, select: Bool = true, done: @escaping @MainActor (Bool) -> Void) {
+    /// `select` brings a session that has to be started to the front. Once `wanted` says no,
+    /// nothing is typed.
+    func deliver(_ text: String, to id: UUID, select: Bool = true, wanted: @escaping @MainActor () -> Bool = { true }, done: @escaping @MainActor (Bool) -> Void) {
         func ready() -> Bool {
             guard let rt = runtime[id], !rt.exited else { return false }
             return TranscriptPanel.takesInput(rt) && (rt.provider != .codex || rt.tuiReady)
@@ -148,7 +149,7 @@ extension Store {
             var promptShown = 0, idle = 0
             for _ in 0..<240 {
                 try? await Task.sleep(for: .milliseconds(500))
-                guard tab(id) != nil else { done(false); return }
+                guard tab(id) != nil, wanted() else { done(false); return }
                 guard let rt = runtime[id], !rt.exited else { continue }
                 if rt.statusState == .error { break }
                 // A resumed Claude Code sometimes never reports: its prompt box, steady on the
@@ -156,7 +157,7 @@ extension Store {
                 if rt.provider != .codex, shellRunsAgent(id), ClaudeScreen.showsPrompt(screenLines(id, count: 14)) { promptShown += 1 } else { promptShown = 0 }
                 if ready() || promptShown >= 10 {
                     try? await Task.sleep(for: .seconds(1))
-                    done(sendText(text, to: id, submit: true))
+                    done(wanted() && sendText(text, to: id, submit: true))
                     return
                 }
                 // Nothing in the shell and nothing on its way: the start is asked for once more.
