@@ -7,6 +7,7 @@ struct TaskComposer: View {
     @Binding var text: String
     @Binding var files: [URL]
     var busy = false
+    var takesFocus = false
     let send: () -> Void
     @FocusState private var focused: Bool
     @State private var dropping = false
@@ -40,6 +41,7 @@ struct TaskComposer: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(dropping || focused ? WorkspaceStyle.accent.opacity(0.56) : WorkspaceStyle.stroke))
         .onDrop(of: [UTType.fileURL, .png, .tiff, .image], isTargeted: $dropping) { providers in take(providers); return true }
         .onAppear {
+            if takesFocus { DispatchQueue.main.async { focused = true } }
             // The field itself only takes text.
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard focused, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -70,6 +72,23 @@ struct TaskComposer: View {
                 }
             }
         }
+    }
+}
+
+/// Questions about the whole list, answered under the message box. Left out where there is no room.
+struct TaskListQuestions: View {
+    @EnvironmentObject private var store: Store
+    @ObservedObject private var inbox = TaskInbox.shared
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                ForEach(["Bugün önce ne yapayım?", "Kimden cevap bekliyorum?"], id: \.self) { question in
+                    Button(question) { inbox.text = question; inbox.submit(store) }.buttonStyle(WorkspaceButton()).fixedSize()
+                }
+            }
+            Color.clear.frame(width: 0, height: 0)
+        }.disabled(!inbox.text.isEmpty || !inbox.files.isEmpty || inbox.phase == .reading)
     }
 }
 
@@ -191,9 +210,7 @@ struct TaskConversation: View {
             }
             if let message = inbox.reading[card.id] { bubble(message.written, by: WorkspaceStyle.name, at: "gönderiliyor", mine: true) }
             let state = runs.state(card.id, in: store)
-            if state == .needsYou {
-                Text("Ajan izin ya da cevap bekliyor. Oturumu açıp bak.").foregroundStyle(WorkspaceStyle.amber).font(.system(size: 12.5))
-            } else if state == .starting || state == .working {
+            if state == .starting || state == .working {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(runs.asked.contains(card.id) ? "Ajan cevap yazıyor" : "Ajan çalışıyor")
@@ -237,13 +254,18 @@ struct TaskChatBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(Self.questions(for: card), id: \.self) { question in
-                    Button(question) { inbox.say(.init(text: question), on: card.id, direct: true, store: store) }
-                        .buttonStyle(WorkspaceButton()).disabled(inbox.reading[card.id] != nil || runs.asked.contains(card.id))
-                }
+            // What the agent offers is an order, the rest only ask.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(card.suggestions, id: \.self) { words in
+                        Button(words) { inbox.say(.init(text: words), on: card.id, direct: .work, store: store) }.buttonStyle(WorkspaceButton(primary: words == card.suggestions.first))
+                    }
+                    ForEach(Self.questions(for: card), id: \.self) { question in
+                        Button(question) { inbox.say(.init(text: question), on: card.id, direct: .ask, store: store) }.buttonStyle(WorkspaceButton())
+                    }
+                }.disabled(inbox.reading[card.id] != nil || runs.asked.contains(card.id))
             }
-            TaskComposer(placeholder: "Soru sor, ne istediğini yaz ya da gelen cevabı yapıştır", text: $text, files: $files, busy: inbox.reading[card.id] != nil) {
+            TaskComposer(placeholder: "Soru sor, ne istediğini yaz ya da gelen cevabı yapıştır", text: $text, files: $files, busy: inbox.reading[card.id] != nil, takesFocus: true) {
                 inbox.say(.init(text: text.trimmingCharacters(in: .whitespacesAndNewlines), files: files), on: card.id, store: store)
                 text = ""
                 files = []
@@ -251,7 +273,11 @@ struct TaskChatBox: View {
             Text(inbox.outcome[card.id] ?? "Soru sormak işi başlatmaz. “Yap” dersen başlar, “gönderdim” dersen cevap bekler, “bitti” dersen kapanır.")
                 .font(.system(size: 11.5)).foregroundStyle(WorkspaceStyle.muted).fixedSize(horizontal: false, vertical: true)
         }.padding(.horizontal, 24).padding(.vertical, 12)
+            .onAppear { if let draft = inbox.drafts[card.id] { text = draft.text; files = draft.files } }
+            .onChange(of: text) { keep() }.onChange(of: files) { keep() }
     }
+
+    private func keep() { inbox.drafts[card.id] = text.isEmpty && files.isEmpty ? nil : .init(text: text, files: files) }
 
     static func questions(for card: TaskBoardFile.Card) -> [String] {
         switch card.lane {

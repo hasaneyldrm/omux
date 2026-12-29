@@ -110,18 +110,18 @@ final class TaskRunsTests: XCTestCase {
         XCTAssertNil(read("null"))
         // The number you wrote wins, and so does the card you wrote on.
         XCTAssertEqual(read(#"{"cards":["T-2"],"sure":false,"intent":"work"}"#, "t-1 devam")?.cards, ["T-1", "T-2"])
-        XCTAssertEqual(read(#"{"cards":[],"sure":false,"intent":"new"}"#, card: "T-2")?.intent, .ask)
+        XCTAssertEqual(read(#"{"cards":[],"sure":false,"intent":"new"}"#, card: "T-2")?.intent, .work)
         XCTAssertFalse(try XCTUnwrap(read(#"{"cards":[],"sure":false,"intent":"board"}"#)).sure)
     }
 
-    /// Claude not there: you pick the card, and nothing is started or finished on a guess.
-    func testAGuessNeverStartsWork() {
+    /// Claude not there: you pick the card.
+    func testAGuessLeavesTheCardToYou() {
         let file = TaskBoardFile("## Yapılacak\n### T-1 · Shop: posters\n### T-2 · Shop: login page\n## Biten\n### T-3 · Login page old\n")
         let guess = TaskReading(guessing: "The login page is broken, fix it", file: file)
         XCTAssertEqual(guess.cards, ["T-2"])
         XCTAssertFalse(guess.sure)
-        XCTAssertEqual(guess.intent, .note)
-        XCTAssertEqual(TaskReading(guessing: "fix it", file: file, card: "T-1").intent, .ask)
+        XCTAssertEqual(TaskReading(guessing: "fix it", file: file, card: "T-1").intent, .work, "said on a card, it is for its agent")
+        XCTAssertEqual(TaskReading(guessing: "is it fixed?", file: file, card: "T-1").intent, .ask)
         XCTAssertNil(TaskReading.named(in: "T-1 or T-2", file: file))
     }
 
@@ -137,7 +137,7 @@ final class TaskRunsTests: XCTestCase {
         await TaskBoard.shared.refresh()
         let file = try XCTUnwrap(TaskBoard.shared.file)
         func card() -> TaskBoardFile.Card? { TaskBoard.shared.file?.cards.first }
-        var reading = TaskReading(guessing: "", file: file, card: "T-1")
+        var reading = TaskReading(guessing: "How?", file: file, card: "T-1")
 
         XCTAssertNotNil(runs.say("How?", on: "T-1", as: reading, store: store))
         XCTAssertEqual(card()?.lane, .mine, "a question starts nothing")
@@ -173,5 +173,45 @@ final class TaskRunsTests: XCTestCase {
         XCTAssertEqual(cards[0].quietDays(at: now), 3)
         let january = try XCTUnwrap(calendar.date(from: DateComponents(year: 2030, month: 1, day: 2)))
         XCTAssertEqual(TaskBoardFile("## Yapılacak\n### T-1 · A\n- Kim: Ada · 30.12 09:00\n").cards[0].quietDays(at: january), 3)
+    }
+
+    /// Said once is enough: neither the first prompt nor a message may send you back to say it again.
+    @MainActor func testStartingNeedsNoSecondWord() {
+        XCTAssertTrue(TaskRuns.prompt(for: "T-1", list: "l", comments: []).contains("Bu mesaj başlama iznidir"))
+        XCTAssertTrue(TaskRuns.question("T-1", "Do it", list: "l").contains("benden yeniden izin isteme"))
+    }
+
+    func testAnAgentsOffersAreButtonsUntilYouSpeak() {
+        func card(_ comment: String, in column: String = "Yapılacak") -> TaskBoardFile.Card {
+            TaskBoardFile("## \(column)\n### T-1 · A\n- Öneri: Do it |  | Ask Ada | Third | Fourth\n\(comment)\n").cards[0]
+        }
+        XCTAssertEqual(card("- Yorum (Ajan, 01.02 10:00): Ready").suggestions, ["Do it", "Ask Ada", "Third"])
+        XCTAssertEqual(card("- Yorum (\(WorkspaceStyle.name), 01.02 10:00): Do it").suggestions, [])
+        XCTAssertEqual(card("", in: "Biten").suggestions, [])
+    }
+
+    func testAdvicePutsWhoWaitsForYouFirst() throws {
+        let file = TaskBoardFile("""
+        ## Yapılacak
+        ### T-1 · Start me
+        - [ ] One
+        ### T-2 · Quiet
+        - Sıra: Ada · Approve
+        - Kim: Ada Bel · 01.02.2030 09:00
+        ### T-3 · Answered
+        - Yorum (\(WorkspaceStyle.name), 02.02 10:00): Sent
+        - Cevap (Ada, 03.02 10:00): Fine
+        ### T-4 · Asks
+        ### T-5 · Release
+        - Sıra: Yeni sürüm · Out
+        - Kim: Ada Bel · 01.01.2030 09:00
+        ## Biten
+        ### T-6 · Done
+        """)
+        let now = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2030, month: 2, day: 6, hour: 1)))
+        func list(_ busy: [String: TaskRuns.State]) -> [TaskAdvice] { TaskAdvice.list(file, at: now) { busy[$0] ?? .none } }
+        XCTAssertEqual(list(["T-4": .needsYou]).map(\.id), ["T-4", "T-3", "T-2"])
+        XCTAssertEqual(list([:]).map(\.action), [.carryOn, .remind, .start])
+        XCTAssertEqual(list(["T-3": .working, "T-2": .working]).map(\.id), ["T-1"])
     }
 }

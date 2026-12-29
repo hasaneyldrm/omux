@@ -2125,7 +2125,7 @@ final class Store: ObservableObject {
         guard tab(id) != nil else { return }
         AppDelegate.openWindow?(id: "main")
         NSApp.activate()
-        showConversation(id)
+        if !TaskRuns.shared.openCard(of: id, in: self) { showConversation(id) }
     }
 
     private func isWatching(_ id: UUID) -> Bool {

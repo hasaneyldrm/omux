@@ -31,26 +31,26 @@ final class TaskBoard: ObservableObject {
         let url = Self.url, automations = Self.automations
         let last = seen
         // Off the main thread: a slow disk must not hold the window up.
-        let (stamp, text, tasks) = await Task.detached(priority: .userInitiated) { () -> ((Date?, UInt64)?, String?, [ScheduledTask]) in
+        let (stamp, read, tasks) = await Task.detached(priority: .userInitiated) { () -> ((Date?, UInt64)?, TaskBoardFile?, [ScheduledTask]) in
             let info = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
             let stamp = info.map { ($0[.modificationDate] as? Date, $0[.size] as? UInt64 ?? 0) }
             let changed = stamp?.0 != last?.0 || stamp?.1 != last?.1
-            return (stamp, changed ? try? String(contentsOf: url, encoding: .utf8) : nil, ScheduledTask.all(in: automations))
+            return (stamp, changed ? (try? String(contentsOf: url, encoding: .utf8)).map(TaskBoardFile.init) : nil, ScheduledTask.all(in: automations))
         }.value
         if tasks != schedules { schedules = tasks }
         if stamp == nil {
             seen = nil
             if file != nil { file = nil }
-        } else if let text {
+        } else if let read {
             seen = stamp
-            if file?.text != text { file = TaskBoardFile(text) }
+            if file != read { file = read }
         }
     }
 
     /// Applies one edit to the file as it is now. false when it wasn't written; `problem` says why.
     @discardableResult
     func edit(_ change: (TaskBoardFile) throws -> String) -> Bool {
-        defer { if let text = try? String(contentsOf: Self.url, encoding: .utf8) { file = TaskBoardFile(text) } }
+        defer { if let text = try? String(contentsOf: Self.url, encoding: .utf8), file?.text != text { file = TaskBoardFile(text) } }
         do {
             try TaskBoardFile.update(Self.url, backups: Self.backups, edit: change)
             problem = nil
@@ -68,24 +68,53 @@ final class TaskBoard: ObservableObject {
     }
 }
 
-/// The Inbox page: what sessions wait for on top, and the task list as a board under it.
+/// The Inbox page: the task list as a board, with everything about a task done on its card.
 struct TaskBoardPage: View {
     @EnvironmentObject private var store: Store
     @ObservedObject private var board = TaskBoard.shared
-    @ObservedObject private var hub = FlowHub.shared
     @ObservedObject private var runs = TaskRuns.shared
     @State private var search = ""
-    @State private var opened: OpenedTask?
     @State private var adding = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The project on show; nil for all of them.
     @State private var project: String?
 
-    private var waiting: Int {
-        store.inboxTabs.count { store.runtime[$0.tab.id]?.needsDecision == true }
-            + hub.flows.reduce(0) { $0 + $1.steps.count { $0.phase.needsDecision } }
+    var body: some View {
+        ZStack {
+            page.disabled(runs.opened != nil)
+            if let id = runs.opened {
+                Color.black.opacity(0.28).contentShape(Rectangle()).onTapGesture { runs.opened = nil }.accessibilityHidden(true)
+                TaskSheet(id: id) { runs.opened = nil }.id(id)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(WorkspaceStyle.hairline))
+                    .shadow(color: .black.opacity(0.16), radius: 24, y: 8).padding(20)
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: runs.opened)
+        .background(EscapeKey(act: back))
+        .task { await board.follow() }
+        .onDisappear { runs.opened = nil }
+        .sheet(isPresented: $adding) { NewTaskSheet() }
+        .sheet(item: Binding(get: { runs.asking.map(OpenedTask.init) }, set: { if $0 == nil { runs.asking = nil } })) {
+            ChooseFolderSheet(id: $0.id).environmentObject(store)
+        }
     }
 
-    var body: some View {
+    /// One step back: out of the card, then of what was typed or picked here.
+    private func back() -> Bool {
+        if runs.opened != nil {
+            if runs.leaveEditing?() != true { runs.opened = nil }
+            return true
+        }
+        let inbox = TaskInbox.shared
+        if inbox.phase != .idle, inbox.phase != .reading { inbox.cancel(); return true }
+        if !search.isEmpty { search = ""; return true }
+        if project != nil { project = nil; return true }
+        return false
+    }
+
+    private var page: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let file = board.file {
                 header(file)
@@ -95,11 +124,9 @@ struct TaskBoardPage: View {
                         Button("Kapat") { board.problem = nil }.buttonStyle(.plain).font(.system(size: 12.5, weight: .medium))
                     }
                 }
-                if waiting > 0 {
-                    ScrollView { WorkspaceActivity(section: .inbox, full: true) }
-                        .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: waiting < 3)
-                }
-                TaskInboxBox(file: file) { opened = OpenedTask(id: $0) }
+                TaskInboxBox(file: file) { runs.opened = $0 }
+                SessionsWaiting()
+                TaskAdviceStrip(file: file)
                 projects(file)
                 GeometryReader { space in
                     let columns = TaskBoardFile.Lane.allCases
@@ -107,7 +134,7 @@ struct TaskBoardPage: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(columns) { column in
-                                TaskColumn(lane: column, file: file, cards: cards(file, in: column), searching: !search.isEmpty || project != nil) { opened = OpenedTask(id: $0.id) }
+                                TaskColumn(lane: column, file: file, cards: cards(file, in: column), searching: !search.isEmpty || project != nil) { runs.opened = $0.id }
                                     .frame(width: width, height: space.size.height)
                             }
                         }
@@ -125,13 +152,6 @@ struct TaskBoardPage: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task { await board.follow() }
-        .sheet(isPresented: $adding) { NewTaskSheet() }
-        .sheet(item: $opened) { TaskSheet(id: $0.id).environmentObject(store) }
-        // The open task asks for itself.
-        .sheet(item: Binding(get: { opened == nil ? runs.asking.map(OpenedTask.init) : nil }, set: { if $0 == nil, opened == nil { runs.asking = nil } })) {
-            ChooseFolderSheet(id: $0.id).environmentObject(store)
-        }
     }
 
     private func cards(_ file: TaskBoardFile, in lane: TaskBoardFile.Lane) -> [TaskBoardFile.Card] {
@@ -179,6 +199,7 @@ struct TaskBoardPage: View {
                     .help(board.schedules.map(\.name).joined(separator: "\n"))
             }
             Spacer(minLength: 0)
+            TaskListQuestions()
             TextField("İşlerde ara", text: $search)
                 .textFieldStyle(.plain).font(.system(size: 12.5)).padding(.horizontal, 12).frame(width: 180, height: 32)
                 .background(WorkspaceStyle.well, in: RoundedRectangle(cornerRadius: 7))
@@ -316,7 +337,7 @@ private struct TaskCard: View {
                 Text("\(days) gündür ses yok").font(.system(size: 12, weight: .medium)).foregroundStyle(WorkspaceStyle.amber)
             }
             let state = runs.state(card.id, in: store)
-            if card.lane == .doing || (card.lane != .done && (state.busy || state == .failed)) { RunLabel(state: state) }
+            if card.lane == .doing || (card.lane != .done && (state.busy || state == .failed)) { RunLabel(state: state, tab: runs.session(card.id, in: store)?.id) }
             HStack(spacing: 6) {
                 Text([card.id, card.request?.name.split(separator: " ").first.map(String.init)].compactMap { $0 }.joined(separator: " · "))
                 Spacer(minLength: 0)
@@ -342,12 +363,12 @@ private struct TaskCard: View {
         .draggable(card.id)
         .contextMenu {
             Button("Aç", action: open)
-            if let tab = runs.session(card.id, in: store) { Button("Oturumu aç") { store.selectedTabID = tab.id } }
             if card.lane != .doing || !runs.state(card.id, in: store).busy {
                 Button(runs.session(card.id, in: store) == nil ? "Başlat" : "Devam ettir") { runs.move(card.id, to: .doing, store: store) }
             }
             Divider()
             Menu("Taşı") { MoveTaskMenu(card: card) }
+            if let tab = runs.session(card.id, in: store) { Button("Oturuma git") { store.selectedTabID = tab.id } }
         }
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, open)
@@ -403,12 +424,18 @@ private struct ChooseFolderSheet: View {
 }
 
 /// What the task's session is doing, in a word and a colour.
-private struct RunLabel: View {
+struct RunLabel: View {
     let state: TaskRuns.State
+    var tab: UUID?
     var body: some View {
+        // Its own view of the session: the board isn't drawn again for every step an agent takes.
+        WithRuntime(tab) { rt in row(state == .working ? rt.statusDetail.map { "Çalışıyor · \($0.prefix(80))" } : nil) }
+    }
+
+    private func row(_ detail: String?) -> some View {
         HStack(spacing: 6) {
             Circle().fill(state.color).frame(width: 6, height: 6)
-            Text(state.text).font(.system(size: 12, weight: .medium)).foregroundStyle(state.color).fixedSize(horizontal: false, vertical: true)
+            Text(detail ?? state.text).lineLimit(2).font(.system(size: 12, weight: .medium)).foregroundStyle(state.color).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -419,10 +446,10 @@ struct TaskSheet: View {
     @EnvironmentObject private var store: Store
     @ObservedObject private var board = TaskBoard.shared
     @ObservedObject private var runs = TaskRuns.shared
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var inbox = TaskInbox.shared
     private static let end = "end"
     let id: String
+    let close: () -> Void
     @State private var showsPast = false
     @State private var newCheck = ""
     @State private var step = ""
@@ -443,10 +470,12 @@ struct TaskSheet: View {
                                     VStack(alignment: .leading, spacing: 24) {
                                         content(card)
                                         section("Sohbet") { TaskConversation(card: card) }
+                                        if let tab = runs.session(id, in: store) { SessionDesk(tab: tab) }
                                         Color.clear.frame(height: 1).id(Self.end)
                                     }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .onAppear { if card.answeredBy != nil { DispatchQueue.main.async { scroll.scrollTo(Self.end, anchor: .bottom) } } }
+                                .onAppear { if !card.comments.isEmpty { DispatchQueue.main.async { scroll.scrollTo(Self.end, anchor: .bottom) } } }
+                                .onChange(of: runs.state(id, in: store) == .needsYou) { _, asks in if asks { scroll.scrollTo(Self.end, anchor: .bottom) } }
                                 .onChange(of: card.comments.count + (inbox.reading[id] == nil ? 0 : 1)) { withAnimation(.snappy(duration: 0.25)) { scroll.scrollTo(Self.end, anchor: .bottom) } }
                             }
                             WorkspaceStyle.hairline.frame(height: 1)
@@ -458,15 +487,16 @@ struct TaskSheet: View {
                 }
             } else {
                 Text("\(id) artık listede yok.").padding(24)
-                Button("Kapat") { dismiss() }.keyboardShortcut(.cancelAction).padding(.bottom, 24)
+                Button("Kapat", action: close).padding(.bottom, 24)
             }
         }
-        .frame(minWidth: 680, idealWidth: 940, maxWidth: 940, minHeight: 400, idealHeight: 680, maxHeight: 680)
+        .frame(maxWidth: 1040, maxHeight: 820)
         .background(WorkspaceStyle.background)
-        .onAppear { board.problem = nil; runs.viewing = id }
-        .onDisappear { if runs.viewing == id { runs.viewing = nil } }
-        .sheet(item: Binding(get: { runs.asking == id ? OpenedTask(id: id) : nil }, set: { if $0 == nil { runs.asking = nil } })) {
-            ChooseFolderSheet(id: $0.id).environmentObject(store)
+        .onAppear { board.problem = nil }
+        .onDisappear { runs.leaveEditing = nil }
+        .onChange(of: editing == nil) { _, done in
+            // Esc leaves the editor first, and the card on the next press.
+            runs.leaveEditing = done ? nil : { editing = nil; board.problem = nil; runs.leaveEditing = nil; return true }
         }
         .onChange(of: board.file?.cards.first { $0.id == id }?.step, initial: true) { _, now in step = now ?? "" }
     }
@@ -483,7 +513,7 @@ struct TaskSheet: View {
             Spacer(minLength: 0)
             if editing == nil {
                 Button("Düzenle") { draft = card.source; board.problem = nil; editing = card }
-                Button("Kapat") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Kapat", action: close).help("Esc")
             }
         }.padding(.horizontal, 24).padding(.vertical, 20)
     }
@@ -495,7 +525,7 @@ struct TaskSheet: View {
             HStack(spacing: 8) {
                 problem
                 Spacer()
-                Button("Vazgeç") { editing = nil; board.problem = nil }.keyboardShortcut(.cancelAction)
+                Button("Vazgeç") { editing = nil; board.problem = nil }
                 Button("Kaydet") {
                     if let original = editing, board.edit({ try $0.replacing(original, with: draft) }) { editing = nil }
                 }.keyboardShortcut(.defaultAction)
@@ -628,12 +658,11 @@ struct TaskSheet: View {
     private func run(_ card: TaskBoardFile.Card) -> some View {
         let state = runs.state(id, in: store), tab = runs.session(id, in: store), folder = tab == nil ? runs.suggestion(for: id) : runs.folder(of: id, in: store)
         return VStack(alignment: .leading, spacing: 12) {
-            if tab != nil || card.lane == .doing { RunLabel(state: state) }
+            if tab != nil || card.lane == .doing { RunLabel(state: state, tab: tab?.id) }
             HStack(spacing: 8) {
-                if !state.busy, !runs.queue.contains(id) {
-                    Button(tab == nil ? "Başlat" : "Devam ettir") { runs.move(id, to: .doing, store: store) }.buttonStyle(WorkspaceButton(primary: true)).fixedSize()
+                if !state.busy || runs.onlyAsked(id), !runs.queue.contains(id) {
+                    Button(tab == nil || runs.onlyAsked(id) ? "Başlat" : "Devam ettir") { runs.move(id, to: .doing, store: store) }.buttonStyle(WorkspaceButton(primary: true)).fixedSize()
                 }
-                if let tab { Button("Oturumu aç") { dismiss(); store.selectedTabID = tab.id }.buttonStyle(WorkspaceButton()).fixedSize() }
             }
             fact("Çalışacağı klasör") {
                 if tab == nil {

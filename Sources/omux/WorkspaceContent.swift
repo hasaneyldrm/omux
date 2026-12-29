@@ -388,7 +388,7 @@ private struct WorkspaceSession: View {
     }
 }
 
-private struct InboxRequest: View {
+struct InboxRequest: View {
     @EnvironmentObject private var store: Store
     @ObservedObject private var codex = CodexManager.shared
     let tab: TabItem

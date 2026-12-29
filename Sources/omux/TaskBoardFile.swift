@@ -20,7 +20,11 @@ struct TaskBoardFile: Equatable {
         let key: String
         let value: String
         /// Without the message numbers at its end, which are there for the hourly check only.
-        var shown: String { value.replacing(#/\s*Mesaj: [\d, ]+$/#, with: "") }
+        var shown: String {
+            guard let mark = value.range(of: "Mesaj: ", options: .backwards), mark.upperBound < value.endIndex,
+                  value[mark.upperBound...].allSatisfy({ $0.isASCII && $0.isNumber || $0 == "," || $0 == " " }) else { return value }
+            return String(value[..<mark.lowerBound].reversed().drop(while: \.isWhitespace).reversed())
+        }
     }
 
     /// "- [ ] Something to do", "- [x] Something done" on a card.
@@ -44,6 +48,7 @@ struct TaskBoardFile: Equatable {
         var isReply = false
     }
 
+    /// What a card shows is worked out once, when the file is read: the board draws it many times.
     struct Card: Identifiable, Equatable {
         /// "T-12"; never changes and is never used again.
         let id: String
@@ -53,20 +58,74 @@ struct TaskBoardFile: Equatable {
         let source: String
         let fields: [Field]
         let checks: [Check]
-
         /// What happened to it, the latest first.
-        var history: [Event] {
-            fields.reversed().compactMap { field in
-                guard Self.comment(field) == nil, let match = field.key.wholeMatch(of: #/(.*?) ?\((.*\d.*)\)/#) else { return nil }
-                return Event(kind: String(match.1), date: String(match.2), text: field.shown)
-            }
-        }
+        let history: [Event]
         /// What you, the agents and those you asked wrote on it, in the order it was written.
-        var comments: [Comment] { fields.compactMap(Self.comment) }
+        let comments: [Comment]
+        /// "Project: task" and "Project · task" titles in two parts, so the task reads first.
+        let heading: (project: String?, task: String)
+        /// "- Etiket: Project · Part of it".
+        let label: (project: String, area: String?)?
+        /// The day and month of each dated line, the request's included.
+        private let days: [(Int, Int)]
+
+        static func == (a: Card, b: Card) -> Bool { a.id == b.id && a.column == b.column && a.source == b.source }
+
+        init(id: String, title: String, column: Column, source: String, fields: [Field], checks: [Check]) {
+            self.id = id
+            self.title = title
+            self.column = column
+            self.source = source
+            self.fields = fields
+            self.checks = checks
+            let said = fields.map(Self.comment)
+            comments = said.compactMap { $0 }
+            history = zip(fields, said).reversed().compactMap { field, comment in comment == nil ? Self.event(field) : nil }
+            heading = Self.heading(title, project: fields.first { $0.key == "Proje" }?.value)
+            let parts = fields.first { $0.key == "Etiket" }?.value.split(separator: " · ", maxSplits: 1).map(String.init) ?? []
+            label = parts.first.map { ($0, parts.count > 1 ? parts[1] : nil) }
+            days = fields.compactMap { Self.day(in: $0.key == "Kim" ? $0.value : $0.key) }
+        }
+
+        /// "Kind (date)" keys.
+        private static func event(_ field: Field) -> Event? {
+            guard field.key.hasSuffix(")"), let open = field.key.firstIndex(of: "(") else { return nil }
+            let date = field.key[field.key.index(after: open)...].dropLast()
+            guard date.contains(where: \.isNumber) else { return nil }
+            let kind = field.key[..<open]
+            return Event(kind: String(kind.hasSuffix(" ") ? kind.dropLast() : kind), date: String(date), text: field.shown)
+        }
         private static func comment(_ field: Field) -> Comment? {
-            field.key.wholeMatch(of: #/(Yorum|Not|Cevap) \(([^,()]+), ([^()]*\d[^()]*)\)/#).map {
-                Comment(author: String($0.2), date: String($0.3), text: field.shown, isReply: $0.1 == "Cevap")
+            guard let kind = ["Yorum", "Not", "Cevap"].first(where: { field.key.hasPrefix($0 + " (") }), field.key.hasSuffix(")") else { return nil }
+            let parts = field.key.dropFirst(kind.count + 2).dropLast().split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty, parts[1].hasPrefix(" "), parts[1].contains(where: \.isNumber),
+                  !field.key.dropFirst(kind.count + 2).dropLast().contains(where: { "()".contains($0) }) else { return nil }
+            return Comment(author: String(parts[0]), date: String(parts[1].dropFirst()), text: field.shown, isReply: kind == "Cevap")
+        }
+        private static func heading(_ title: String, project: String?) -> (project: String?, task: String) {
+            for mark in [": ", " · "].compactMap({ title.range(of: $0) }).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                let name = title[..<mark.lowerBound], task = title[mark.upperBound...]
+                if (2...32).contains(name.count), let first = task.first {
+                    return (String(name), String(first).uppercased(with: Locale(identifier: "tr")) + task.dropFirst())
+                }
             }
+            let name = project?.prefix { !"(,;".contains($0) }.trimmingCharacters(in: .whitespaces)
+            return (name.flatMap { $0.isEmpty || $0.count > 32 || ["belli değil", "yazılmamış"].contains($0) ? nil : $0 }, title)
+        }
+        /// The first "02.01" in the text.
+        private static func day(in text: String) -> (Int, Int)? {
+            let runs = text.split(omittingEmptySubsequences: false) { !($0.isASCII && $0.isNumber) && $0 != "." }
+            for run in runs where run.contains(".") {
+                let parts = run.split(separator: ".", omittingEmptySubsequences: false)
+                if parts.count > 1, (1...2).contains(parts[0].count), (1...2).contains(parts[1].count), let day = Int(parts[0]), let month = Int(parts[1]) { return (day, month) }
+            }
+            return nil
+        }
+
+        /// "- Öneri: Do this | Do that": what an agent offers you to say next. Gone once you have said something.
+        var suggestions: [String] {
+            guard lane != .done, comments.last.map({ $0.isReply || $0.author != WorkspaceStyle.name }) != false, let line = value(TaskBoardFile.suggestionKey) else { return [] }
+            return line.split(separator: "|").map { String($0.trimmingCharacters(in: .whitespaces).prefix(60)) }.filter { !$0.isEmpty }.prefix(3).map { $0 }
         }
         /// Who answered, until you or the agent write after it.
         var answeredBy: String? {
@@ -76,9 +135,7 @@ struct TaskBoardFile: Equatable {
         /// Whole days since the last dated line, the request's included. Lines name no year: it is the latest that isn't ahead.
         func quietDays(at now: Date, calendar: Calendar = .current) -> Int? {
             let today = calendar.startOfDay(for: now)
-            return fields.compactMap { field -> Int? in
-                guard let match = (field.key == "Kim" ? field.value : field.key).firstMatch(of: #/\b(\d{1,2})\.(\d{1,2})\b/#),
-                      let day = Int(match.1), let month = Int(match.2) else { return nil }
+            return days.compactMap { day, month -> Int? in
                 let year = calendar.component(.year, from: now)
                 return [year, year - 1].lazy.compactMap { year -> Int? in
                     let parts = DateComponents(year: year, month: month, day: day)
@@ -95,11 +152,6 @@ struct TaskBoardFile: Equatable {
             let name = who.prefix { !"(,".contains($0) }.trimmingCharacters(in: .whitespaces)
             let place = who.firstMatch(of: #/\(([^)]*)\)/#).map { String($0.1) }
             return (name, place, parts.count > 1 ? parts[1] : nil)
-        }
-        /// "- Etiket: Project · Part of it".
-        var label: (project: String, area: String?)? {
-            guard let parts = value("Etiket")?.split(separator: " · ", maxSplits: 1).map(String.init), let project = parts.first else { return nil }
-            return (project, parts.count > 1 ? parts[1] : nil)
         }
 
         func value(_ key: String) -> String? { fields.first { $0.key == key }?.value }
@@ -126,15 +178,6 @@ struct TaskBoardFile: Equatable {
             case .todo, .unsure: waitsFor == nil ? .mine : .waiting
             }
         }
-        /// "Project: task" and "Project · task" titles in two parts, so the task reads first.
-        var heading: (project: String?, task: String) {
-            if let match = title.wholeMatch(of: #/(.{2,32}?)(?:: | · )(.+)/#) {
-                let task = String(match.2)
-                return (String(match.1), task.prefix(1).uppercased(with: Locale(identifier: "tr")) + task.dropFirst())
-            }
-            let project = value("Proje")?.prefix { !"(,;".contains($0) }.trimmingCharacters(in: .whitespaces)
-            return (project.flatMap { $0.isEmpty || $0.count > 32 || ["belli değil", "yazılmamış"].contains($0) ? nil : $0 }, title)
-        }
         /// How it was finished, from the last "- Sonuç (date): …" line; only the proof when it gives one.
         var outcome: String? {
             guard let text = fields.last(where: { $0.key.hasPrefix("Sonuç") })?.shown else { return nil }
@@ -160,6 +203,7 @@ struct TaskBoardFile: Equatable {
 
     static let alreadyDoneMark = "yaptı zaten"
     static let turnKey = "Sıra"
+    static let suggestionKey = "Öneri"
     /// "- Klasör: ~/projects/shop": where the task is worked on.
     static let folderKey = "Klasör"
     static let mine = "Sende"
@@ -170,6 +214,10 @@ struct TaskBoardFile: Equatable {
     let cards: [Card]
     /// "son_okuma" at the top of the file: how far the messages were read.
     let lastRead: String?
+    /// The project each card is filed under.
+    private let projects: [String: String]
+
+    static func == (a: TaskBoardFile, b: TaskBoardFile) -> Bool { a.text == b.text }
 
     private var lines: [String] { text.components(separatedBy: "\n") }
 
@@ -188,6 +236,7 @@ struct TaskBoardFile: Equatable {
                               checks: source.compactMap(Self.check)))
         }
         self.cards = cards
+        projects = Self.projects(cards)
     }
 
     private static func column(_ line: String) -> Column? {
@@ -195,24 +244,31 @@ struct TaskBoardFile: Equatable {
     }
 
     private static func heading(_ line: String) -> (id: String, title: String)? {
-        guard let match = line.wholeMatch(of: #/### (T-\d+)(?:\s*·\s*|\s+)(.*)/#) else { return nil }
+        guard line.hasPrefix("### T-"), let match = line.wholeMatch(of: #/### (T-\d+)(?:\s*·\s*|\s+)(.*)/#) else { return nil }
         return (String(match.1), match.2.trimmingCharacters(in: .whitespaces))
     }
 
     private static func check(_ line: String) -> Check? {
-        line.wholeMatch(of: #/- \[([ xX])\] (.+)/#).map { Check(text: String($0.2), done: $0.1 != " ") }
+        guard line.hasPrefix("- ["), let mark = line.dropFirst(3).first, " xX".contains(mark), line.dropFirst(4).hasPrefix("] "), line.count > 6 else { return nil }
+        return Check(text: String(line.dropFirst(6)), done: mark != " ")
     }
 
     /// The project a card is filed under. A card without a label goes by its title, under a labelled
     /// project that name starts with: "Shop web" is the Shop's.
-    func project(of card: Card) -> String? {
-        if let label = card.label { return label.project }
-        guard let name = card.heading.project else { return nil }
+    func project(of card: Card) -> String? { projects[card.id] }
+
+    private static func projects(_ cards: [Card]) -> [String: String] {
         func plain(_ text: String) -> String {
             text.replacingOccurrences(of: "ı", with: "i").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en"))
                 .filter { $0.isLetter || $0.isNumber }
         }
-        return cards.lazy.compactMap(\.label?.project).first { plain(name).hasPrefix(plain($0)) } ?? name
+        let labelled = cards.compactMap(\.label?.project).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.map { ($0, plain($0)) }
+        return cards.reduce(into: [:]) { found, card in
+            if let label = card.label { found[card.id] = label.project; return }
+            guard let name = card.heading.project else { return }
+            let own = plain(name)
+            found[card.id] = labelled.first { own.hasPrefix($0.1) }?.0 ?? name
+        }
     }
 
     /// Where the task is worked on: its own folder, else that of a card with the very same label.
@@ -225,12 +281,23 @@ struct TaskBoardFile: Equatable {
 
     /// "- Key: value", with a date and time in the key allowed: "- Durum (02.02 18:09): …".
     private static func field(_ line: String) -> Field? {
-        guard let match = line.wholeMatch(of: #/- ([^:(]{1,40}(?:\([^)]{1,80}\))?): ?(.*)/#)
-            ?? line.wholeMatch(of: #/- ([^:(]{1,40}\([^)]*\d[^)]*\)) (.*)/#) else {
-            let plain = (line.hasPrefix("- ") ? String(line.dropFirst(2)) : line).trimmingCharacters(in: .whitespaces)
-            return plain.isEmpty ? nil : Field(key: "", value: plain)
+        if line.hasPrefix("- ") {
+            let text = line.dropFirst(2)
+            if let end = text.firstIndex(where: { $0 == ":" || $0 == "(" }), end > text.startIndex, text[..<end].count <= 40 {
+                if text[end] == ":" { return field(text[..<end], text[text.index(after: end)...]) }
+                if let close = text[end...].firstIndex(of: ")") {
+                    let inside = text[text.index(after: end)..<close], rest = text[text.index(after: close)...]
+                    if rest.first == ":", (1...80).contains(inside.count) { return field(text[...close], rest.dropFirst()) }
+                    if rest.first == " ", inside.contains(where: \.isNumber) { return field(text[...close], rest) }
+                }
+            }
         }
-        return Field(key: String(match.1), value: String(match.2))
+        let plain = (line.hasPrefix("- ") ? String(line.dropFirst(2)) : line).trimmingCharacters(in: .whitespaces)
+        return plain.isEmpty ? nil : Field(key: "", value: plain)
+    }
+
+    private static func field(_ key: Substring, _ value: Substring) -> Field {
+        Field(key: String(key), value: String(value.first == " " ? value.dropFirst() : value))
     }
 
     /// The lines of the card that starts at `start`, without the blank ones after it.

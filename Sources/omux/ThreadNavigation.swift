@@ -44,7 +44,7 @@ extension Store {
         switch target {
         case .session(let id):
             guard tab(id) != nil else { return }
-            showConversation(id)
+            if !TaskRuns.shared.openCard(of: id, in: self) { showConversation(id) }
             showStats = false
         case let .task(flow, step):
             guard let item = hub.flows.first(where: { $0.id == flow }), item.step(step) != nil else { return }

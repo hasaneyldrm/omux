@@ -43,9 +43,10 @@ struct TaskReading: Equatable {
         settle(file: file, message: message, card: card)
     }
 
-    /// Without Claude: a number in the message or words in common, and nothing that needs judgement.
+    /// Without Claude: a number in the message or words in common. What is said on a card and isn't
+    /// a question goes to its agent as work, which can tell; elsewhere you pick the card first.
     init(guessing message: String, file: TaskBoardFile, card: String? = nil) {
-        intent = message.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") || card != nil ? .ask : .note
+        intent = message.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") ? .ask : .work
         cards = Self.similar(to: message, in: file)
         settle(file: file, message: message, card: card)
     }
@@ -54,8 +55,9 @@ struct TaskReading: Equatable {
         if let card {
             cards = [card]
             sure = true
-            // The agent on the card can tell; it changes nothing on a question.
-            if intent == .new || intent == .board { intent = .ask }
+            // More to do on this one, or a question its agent can answer.
+            if intent == .new { intent = .work }
+            if intent == .board { intent = .ask }
         } else if let named = Self.named(in: message, file: file) {
             cards = [named] + cards.filter { $0 != named }
             sure = true
@@ -96,9 +98,9 @@ enum TaskReader {
         cards: en olası en fazla 3 kart numarası, en olası başta. Kişiye, projeye, konuya ve son konuşulanlara bak; açık işler biten işlerden önce gelir. Ne iş olduğu gerçekten belliyse sure true; iki kart da olabilirse ya da mesaj konu söylemiyorsa sure false.
         intent:
         - ask: kartla ilgili soru; bir şey yapılması istenmiyor.
-        - work: bir şey yapılsın, düzeltilsin, devam edilsin isteniyor; ya da yapıştırılan cevap yeni bir değişiklik istiyor veya beklenen kararı verip işin önünü açıyor. "yapabilir misin" de budur.
+        - work: soru cümlesi içerse bile bir şey yapılsın, düzeltilsin, devam edilsin isteniyor; ya da yapıştırılan cevap yeni bir değişiklik istiyor veya beklenen kararı verip işin önünü açıyor. "yapabilir misin" de budur.
         - sent: \(WorkspaceStyle.name) işi birine gönderdi ya da sordu ve artık ondan cevap bekliyor. person: o kişinin yalnız ilk adı, step: ondan beklenen, en fazla 6 kelime.
-        - done: işin tamamı bitti ya da isteyen kişi sonucu onayladı ve yapılacak bir şey kalmadı. Bir kısmı bittiyse note.
+        - done: "bitti", "tamamlandıya çek", "kapat" dendi: işin tamamı bitti ya da isteyen kişi sonucu onayladı ve yapılacak bir şey kalmadı. Bir kısmı bittiyse note.
         - later: iş belirsiz bir zamana bırakıldı, şimdilik yapılmayacak. "yarın bakarım" gibi yakın bir gün söylendiyse note.
         - note: yalnız bilgi, yapılacak bir şey yok.
         - new: hiçbir kartın kapsamadığı yeni iş. title: “Proje: kısa iş” biçiminde başlık, iş en fazla 6 kelime.
@@ -147,7 +149,7 @@ enum TaskReader {
         // Away from any project, whose instructions are not for this.
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = Git.loginPath
+        environment["PATH"] = ShellPath.current
         environment.removeValue(forKey: "CLAUDECODE")
         process.environment = environment
         process.standardInput = input.fileHandleForReading
@@ -237,6 +239,8 @@ final class TaskInbox: ObservableObject {
     /// What became of the last message on a card.
     @Published private(set) var outcome: [String: String] = [:]
     private var task: Task<Void, Never>?
+    /// What is being written on each card: closing one loses nothing.
+    var drafts: [String: Message] = [:]
 
     func submit(_ store: Store) {
         let message = Message(text: text.trimmingCharacters(in: .whitespacesAndNewlines), files: files)
@@ -320,14 +324,14 @@ final class TaskInbox: ObservableObject {
 
     // MARK: On a card
 
-    /// `direct` skips the reading, for questions omux wrote itself.
-    func say(_ message: Message, on id: String, direct: Bool = false, store: Store) {
+    /// `direct` says what it is without a reading, for a button that is known to ask or to order.
+    func say(_ message: Message, on id: String, direct: TaskReading.Intent? = nil, store: Store) {
         guard !message.written.isEmpty, reading[id] == nil, let file = TaskBoard.shared.file else { return }
         reading[id] = message
         outcome[id] = nil
         Task {
-            var read = TaskReading(guessing: "?", file: file, card: id)
-            if !direct { read = await TaskReader.read(await TaskAttachment.read(message.text, message.files), file: file, card: id) }
+            var read = TaskReading(guessing: "", file: file, card: id)
+            if let direct { read.intent = direct } else { read = await TaskReader.read(await TaskAttachment.read(message.text, message.files), file: file, card: id) }
             reading[id] = nil
             outcome[id] = TaskRuns.shared.say(message.written, on: id, as: read, store: store) ?? "Yazılamadı: \(TaskBoard.shared.problem ?? "kart listede yok")"
         }
