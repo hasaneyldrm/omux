@@ -7,14 +7,14 @@ enum WorkspacePage: String, CaseIterable, Identifiable, Codable {
     case activity = "Activity"
     var id: Self { self }
     // Keep the original raw value for saved workspace layouts.
-    var title: String { self == .overview ? "Home" : rawValue }
+    var title: String { self == .overview ? "Home" : self == .inbox ? "İşler" : rawValue }
     static let tools: [Self] = [.workflows, .notes, .activity]
     var global: Bool { self == .workspace || self == .inbox || self == .agents || self == .hq }
     var destination: Self { self == .board || self == .canvas ? .workflows : self }
     var icon: String {
         switch self {
         case .workspace: "square.grid.2x2"
-        case .inbox: "tray"
+        case .inbox: "checklist"
         case .agents: "square.3.layers.3d"
         case .hq: "building.2"
         case .overview: "house"

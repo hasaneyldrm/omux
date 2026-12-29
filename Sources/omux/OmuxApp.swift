@@ -1027,6 +1027,7 @@ struct AppCommands: Commands {
         }
         CommandGroup(replacing: .help) {
             Button("Welcome to omux…") { store.showWelcome = true }
+            Button("Show Diagnostic Log") { NSWorkspace.shared.activateFileViewerSelecting([DiagnosticLog.file]) }
             Button("omux on GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/onurozcan/omux")!) }
             if Persistence.workspaceEnabled {
                 Button("Last Used Session") {
@@ -1063,6 +1064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let services = ServiceProvider()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DiagnosticLog.start()
         SystemAppearance.shared.startObserving()
         ShellPath.warmUp()
         Timing.logToSystem()
@@ -1145,6 +1147,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.prepareForTermination()
         return .terminateNow
     }
+
+    func applicationWillTerminate(_ notification: Notification) { DiagnosticLog.finish() }
 
     /// Asks before quitting stops running sessions. When Sparkle is quitting omux to install an
     /// update, says so, and that the update can wait.

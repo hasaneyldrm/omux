@@ -2219,6 +2219,7 @@ final class Store: ObservableObject {
     }
 
     func closeTab(_ id: UUID) {
+        DiagnosticLog.write(.info, "Closing session \(id.uuidString.prefix(8))")
         PaneCompose.shared.terminalDrafts[id] = nil
         if Persistence.workspaceEnabled { SharedMCP.shared.clearLaunchFile(id) }
         closeAgent(id)

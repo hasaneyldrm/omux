@@ -466,7 +466,11 @@ struct TerminalHost: NSViewRepresentable {
     /// A session dropped on the terminal, with the edge it landed on.
     var onDropSession: ((UUID, Edge) -> Void)? = nil
 
-    final class Coordinator { var currentID: UUID? }
+    final class Coordinator {
+        var currentID: UUID?
+        /// What the last update asked for; a change still on its way applies this, not its own.
+        var visible = true
+    }
 
     /// Notices clicks on the way to the terminal without taking them, and takes sessions
     /// dragged from the sidebar or another pane (AppKit drags, which SwiftUI's own drop
@@ -530,6 +534,26 @@ struct TerminalHost: NSViewRepresentable {
         }
     }
 
+    private static func setVisible(_ visible: Bool, _ termView: TermView) {
+        guard termView.isHidden == visible else { return }
+        if !visible {
+            // The keyboard is let go of first, so AppKit has no next view to look for.
+            if let window = termView.window, let responder = window.firstResponder as? NSView,
+               responder.isDescendant(of: termView) { window.makeFirstResponder(nil) }
+            termView.isHidden = true
+            return
+        }
+        termView.isHidden = false
+        // Out from under the transcript, as when a new session's agent comes up: what you
+        // type goes to the terminal without a click into it first.
+        guard Store.shared.selectedTabID == termView.tabID, let window = termView.window, window.firstResponder !== termView else { return }
+        // A field still on screen (a rename, a search) keeps what it is typing; the
+        // transcript's compose box has just gone with the transcript.
+        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+           let field = editor.delegate as? NSView, field.window != nil, !field.isHiddenOrHasHiddenAncestor { return }
+        window.makeFirstResponder(termView)
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> Container {
@@ -545,19 +569,14 @@ struct TerminalHost: NSViewRepresentable {
         container.layer?.backgroundColor = theme.background.cgColor
         // Under a transcript the terminal keeps its size and screen but doesn't draw.
         let visible = context.environment.terminalVisible
+        context.coordinator.visible = visible
         if termView.isHidden == visible {
-            termView.isHidden = !visible
-            // Out from under the transcript, as when a new session's agent comes up: what you
-            // type goes to the terminal without a click into it first.
-            if visible, Store.shared.selectedTabID == termView.tabID {
-                DispatchQueue.main.async {
-                    guard let window = termView.window, !termView.isHidden, window.firstResponder !== termView else { return }
-                    // A field still on screen (a rename, a search) keeps what it is typing; the
-                    // transcript's compose box has just gone with the transcript.
-                    if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-                       let field = editor.delegate as? NSView, field.window != nil, !field.isHiddenOrHasHiddenAncestor { return }
-                    window.makeFirstResponder(termView)
-                }
+            // Not here, in the middle of SwiftUI's update: hiding the view that has the keyboard
+            // makes AppKit look for the next one to focus, which asks SwiftUI for its fields, which
+            // are being updated. That cycle hung omux for minutes when a session was stopped.
+            DispatchQueue.main.async { [coordinator = context.coordinator, weak container] in
+                guard let container, termView.superview === container else { return }
+                Self.setVisible(coordinator.visible, termView)
             }
         }
         guard context.coordinator.currentID != termView.tabID || termView.superview !== container else { return }

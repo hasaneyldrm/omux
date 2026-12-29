@@ -199,6 +199,7 @@ extension Store {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
+        DiagnosticLog.write(.info, "Stopping session \(id.uuidString.prefix(8))")
         kill(id)
         clearAttention(id)
         putAway(id)

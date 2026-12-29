@@ -91,7 +91,8 @@ struct WorkspaceContent: View {
             switch home.page {
             case .workspace: HomeView(theme: theme)
             case .hq: HeadquartersView(theme: theme)
-            case .inbox, .agents:
+            case .inbox: TaskBoardPage()
+            case .agents:
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         Text(home.page.title).font(.system(size: 25, weight: .semibold))

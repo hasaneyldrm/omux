@@ -22,6 +22,7 @@ final class Notices: ObservableObject {
     }
 
     func post(_ title: String, detail: String, isError: Bool) {
+        if isError { DiagnosticLog.write(.error, detail.isEmpty ? title : title + "\n" + detail) }
         let notice = Notice(title: title, detail: detail.trimmingCharacters(in: .whitespacesAndNewlines), isError: isError)
         // The same failure again replaces the first instead of stacking up.
         list.removeAll { $0.title == notice.title && $0.detail == notice.detail }

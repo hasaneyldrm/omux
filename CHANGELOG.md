@@ -2,6 +2,15 @@
 
 All notable changes to omux are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased (fork)
+
+### Added
+- **İşler.** The Inbox page is now a board of the task list in `~/Documents/teams-isler.md`: what is yours to do, what waits for someone and what is done, each with its next step. Show one project at a time, and open a card for what is wanted and how, its checklist and its history. Drag cards between columns, add, edit and note tasks, or start one in a project. What sessions wait for stays on top. The file is shared with the scheduled ChatGPT task, whose next run shows under the title. Another file: `defaults write net.pf1.omux taskBoardFile <path>`.
+- **Diagnostic log.** Freezes with where omux was stuck, crashes, errors and runs that ended without quitting are kept in `~/Library/Logs/omux/omux.log` (Help › Show Diagnostic Log).
+
+### Fixed
+- **Freeze when stopping a session.** Stopping the session you were typing in could hang omux for minutes.
+
 ## [0.13.2] - 2026-12-22
 
 Coordinate your local projects from one conversation in **HQ**, and open a project’s **Home** to see what needs you. This release also closes four security issues, so update when you can.
