@@ -242,7 +242,7 @@ private struct TaskColumn: View {
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first, TaskBoard.shared.file?.cards.contains(where: { $0.id == id }) == true else { return false }
             // After the drop has ended, so the card isn't taken from under it.
-            DispatchQueue.main.async { TaskRuns.shared.move(id, to: lane, store: store) }
+            DispatchQueue.main.async { withAnimation(.snappy(duration: 0.25)) { TaskRuns.shared.move(id, to: lane, store: store) } }
             return true
         } isTargeted: { targeted = $0 }
     }
@@ -298,8 +298,11 @@ private struct TaskCard: View {
             }.lineLimit(1)
             Text(card.heading.task).font(.system(size: 13, weight: .semibold)).foregroundStyle(WorkspaceStyle.ink)
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            if card.alreadyDone {
+            if card.lane == .done, let outcome = card.outcome, !card.alreadyDone {
+                Text(outcome).font(.system(size: 12.5)).foregroundStyle(WorkspaceStyle.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            } else if card.alreadyDone {
                 Text("\(WorkspaceStyle.name) \(TaskBoardFile.alreadyDoneMark)").font(.system(size: 12, weight: .medium)).foregroundStyle(WorkspaceStyle.mint)
+                    .help(card.outcome ?? "")
             } else if card.lane != .done, let step = card.step {
                 Text(step).font(.system(size: 12.5)).foregroundStyle(WorkspaceStyle.text).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)

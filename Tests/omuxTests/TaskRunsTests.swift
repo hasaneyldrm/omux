@@ -13,7 +13,7 @@ final class TaskRunsTests: XCTestCase {
 
     /// The list says where to work, but a folder you never picked is asked about first.
     @MainActor func testUnknownFoldersAreAskedAbout() async throws {
-        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities"]
+        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities", "taskBoardGroup"]
         let before = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("omux-runs-\(UUID().uuidString)")
@@ -59,7 +59,7 @@ final class TaskRunsTests: XCTestCase {
     }
 
     @MainActor func testAReusedNumberLosesItsCommentsAndASessionNameLinksNothing() async throws {
-        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities"]
+        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities", "taskBoardGroup"]
         let before = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
         let list = FileManager.default.temporaryDirectory.appendingPathComponent("omux-list-\(UUID().uuidString).md")
@@ -83,5 +83,14 @@ final class TaskRunsTests: XCTestCase {
         try await write("Something else entirely")
         XCTAssertTrue(runs.comment("three", on: "T-1", store: store))
         XCTAssertEqual(kept(), ["three"])
+    }
+
+    /// The hourly check and the agents finish tasks too; those done before omux looked are old news.
+    func testTasksFinishedByOthersAreNoticed() throws {
+        let cards = TaskBoardFile("## Yapılacak\n### T-1 · A\n## Biten\n### T-2 · B\n- Sonuç (01.02.2030): Ajan bitirdi. Kanıt: 4 test geçti. Mesaj: 12, 34\n### T-3 · C\n### T-4 · D\n").cards
+        XCTAssertEqual(TaskRuns.finished(cards, since: ["T-1": .mine, "T-2": .doing, "T-3": .done]).map(\.id), ["T-2"])
+        XCTAssertEqual(TaskRuns.finished(cards, since: [:]).count, 0)
+        XCTAssertEqual(cards[1].outcome, "4 test geçti.")
+        XCTAssertNil(cards[2].outcome)
     }
 }

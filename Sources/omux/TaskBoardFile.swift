@@ -113,6 +113,12 @@ struct TaskBoardFile: Equatable {
             let project = value("Proje")?.prefix { !"(,;".contains($0) }.trimmingCharacters(in: .whitespaces)
             return (project.flatMap { $0.isEmpty || $0.count > 32 || ["belli değil", "yazılmamış"].contains($0) ? nil : $0 }, title)
         }
+        /// How it was finished, from the last "- Sonuç (date): …" line; only the proof when it gives one.
+        var outcome: String? {
+            guard let text = fields.last(where: { $0.key.hasPrefix("Sonuç") })?.shown else { return nil }
+            guard let proof = text.range(of: "Kanıt:") else { return text }
+            return text[proof.upperBound...].trimmingCharacters(in: .whitespaces)
+        }
         /// Done by the user before anyone was asked to, as the hourly check or the board noted.
         var alreadyDone: Bool {
             column == .done && fields.contains { $0.key.hasPrefix("Sonuç") && $0.value.contains(TaskBoardFile.alreadyDoneMark) }

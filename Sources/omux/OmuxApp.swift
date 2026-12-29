@@ -1076,6 +1076,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
         Notifier.shared.activate()
         _ = Updater.shared
+        if Persistence.workspaceEnabled { TaskRuns.shared.tend(Store.shared) }
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             if Persistence.workspaceEnabled, ThreadNavigator.shared.handle(event, store: Store.shared) { return nil }
             guard event.type == .keyDown else { return event }
