@@ -2,12 +2,13 @@ import Foundation
 import SwiftUI
 
 /// The sessions that work on the board's tasks. A task has one session for its whole life: moving
-/// its card to "Yapılıyor" starts it, a comment goes to it, moving the card there again resumes
-/// the same conversation, and finishing the task, whoever does, turns it off and archives it.
+/// its card to "Yapılıyor" starts it, a question on the card is answered by it without the work
+/// starting, moving the card there again resumes the same conversation, and finishing the task,
+/// whoever does, turns it off and archives it.
 @MainActor
 final class TaskRuns: ObservableObject {
     static let shared = TaskRuns()
-    private static let key = "taskBoardSessions", commentsKey = "taskBoardComments", foldersKey = "taskBoardFolders", identitiesKey = "taskBoardIdentities", groupKey = "taskBoardGroup"
+    private static let key = "taskBoardSessions", commentsKey = "taskBoardComments", foldersKey = "taskBoardFolders", identitiesKey = "taskBoardIdentities", groupKey = "taskBoardGroup", unbriefedKey = "taskBoardUnbriefed"
 
     /// Task number to session. Kept here and not in the list, which others rewrite.
     @Published private var sessions: [String: UUID] {
@@ -22,6 +23,16 @@ final class TaskRuns: ObservableObject {
     private var identities: [String: [String]] {
         didSet { UserDefaults.standard.set(identities, forKey: Self.identitiesKey) }
     }
+    /// Tasks whose session has only been asked questions, and not told how to work.
+    private var unbriefed: Set<String> {
+        didSet { UserDefaults.standard.set(unbriefed.sorted(), forKey: Self.unbriefedKey) }
+    }
+    /// Tasks with a question out, until the answer is on the card.
+    @Published private(set) var asked: Set<String> = []
+    /// The card on screen: what is said on it needs no notice.
+    var viewing: String?
+    /// How many comments each card had when last seen.
+    private var said: [String: Int] = [:]
     /// Folders you picked for a task, besides those of your projects.
     private var folders: Set<String> {
         didSet { UserDefaults.standard.set(folders.sorted(), forKey: Self.foldersKey) }
@@ -32,7 +43,8 @@ final class TaskRuns: ObservableObject {
     @Published var asking: String?
     /// Prompts on their way, until the session shows what became of them.
     @Published private var starting: [String: Int] = [:]
-    private var deliveries: [String: [Task<Void, Never>]] = [:]
+    private struct Delivery { let task: Task<Void, Never>, isQuestion: Bool }
+    private var deliveries: [String: [Delivery]] = [:]
     private var ticker: Task<Void, Never>?
     /// Where each card was last seen, to notice what others move.
     private var lanes: [String: TaskBoardFile.Lane] = [:]
@@ -46,6 +58,7 @@ final class TaskRuns: ObservableObject {
         comments = UserDefaults.standard.dictionary(forKey: Self.commentsKey) as? [String: [String]] ?? [:]
         identities = UserDefaults.standard.dictionary(forKey: Self.identitiesKey) as? [String: [String]] ?? [:]
         folders = Set(UserDefaults.standard.stringArray(forKey: Self.foldersKey) ?? [])
+        unbriefed = Set(UserDefaults.standard.stringArray(forKey: Self.unbriefedKey) ?? [])
     }
 
     enum State: Equatable {
@@ -89,8 +102,10 @@ final class TaskRuns: ObservableObject {
         }
         sessions[card.id] = nil
         comments[card.id] = nil
+        unbriefed.remove(card.id)
+        asked.remove(card.id)
         queue.removeAll { $0 == card.id }
-        deliveries[card.id]?.forEach { $0.cancel() }
+        deliveries[card.id]?.forEach { $0.task.cancel() }
         identities[card.id] = now
     }
 
@@ -117,8 +132,7 @@ final class TaskRuns: ObservableObject {
         guard lane == .doing else {
             guard card.lane != lane else { return }
             guard TaskBoard.shared.move(id, to: lane, worked: session(id, in: store) != nil) else { return }
-            queue.removeAll { $0 == id }
-            deliveries[id]?.forEach { $0.cancel() }
+            withdraw(id)
             lanes[id] = lane
             if lane == .backlog { rest(id, in: store) }
             if lane == .done { resting.insert(id); settle(store) }
@@ -127,6 +141,12 @@ final class TaskRuns: ObservableObject {
         guard folder(of: id, in: store) != nil else { asking = id; return }
         guard TaskBoard.shared.move(id, to: .doing) else { return }
         if !state(id, in: store).busy { begin(id, in: store) }
+    }
+
+    /// Takes back what was on its way to start work. A question still wants its answer.
+    private func withdraw(_ id: String) {
+        queue.removeAll { $0 == id }
+        deliveries[id]?.forEach { if !$0.isQuestion { $0.task.cancel() } }
     }
 
     /// The answer to `asking`. It is kept on the card, and used for others with the same label.
@@ -138,24 +158,72 @@ final class TaskRuns: ObservableObject {
         move(id, to: .doing, store: store)
     }
 
-    /// Writes the comment on the card and, when the task is at work or back with you, hands it to
-    /// its session. false when it wasn't written.
+    /// Writes the comment on the card. false when it wasn't written.
     func comment(_ text: String, on id: String, store: Store) -> Bool {
         guard let card = TaskBoard.shared.file?.cards.first(where: { $0.id == id }) else { return false }
         recognise(card)
-        let reaches = commentReaches(id, in: store)
         guard TaskBoard.shared.edit({ try $0.commenting(id, text, by: WorkspaceStyle.name) }) else { return false }
         comments[id, default: []].append(TaskBoardFile.oneLine(text))
-        guard reaches, starting[id] == nil, !queue.contains(id) else { return true }
-        guard TaskBoard.shared.move(id, to: .doing) else { return true }
-        let message = "\(id) kartına yorum yazdım: \(TaskBoardFile.oneLine(text))\nGereğini yap. \(Self.trust)\n\(Self.ending)"
-        if state(id, in: store).busy { deliver(message, to: id, in: store) } else { begin(id, message: message, in: store) }
         return true
     }
 
-    func commentReaches(_ id: String, in store: Store) -> Bool {
-        guard let card = TaskBoard.shared.file?.cards.first(where: { $0.id == id }) else { return false }
-        return session(id, in: store) != nil && (card.lane == .doing || card.lane == .mine)
+    /// Writes what you said on the card and does what it asks for. Gives what came of it in a few
+    /// words, or nil when it wasn't written.
+    func say(_ text: String, on id: String, as reading: TaskReading, store: Store) -> String? {
+        guard comment(text, on: id, store: store) else { return nil }
+        let unwritten = "Mesajın kartta, ama kart taşınamadı"
+        switch reading.intent {
+        case .ask, .board:
+            guard folder(of: id, in: store) != nil else { return "Karta yazıldı. Cevap için önce kartın klasörünü seç" }
+            ask(text, on: id, in: store)
+            return "Ajan cevaplıyor, cevap kartta çıkacak"
+        case .work, .new:
+            guard folder(of: id, in: store) != nil else { asking = id; return "Karta yazıldı. Başlamak için klasör seç" }
+            guard TaskBoard.shared.move(id, to: .doing) else { return unwritten }
+            if queue.contains(id) { return "Karta yazıldı, ajan sırası gelince başlayacak" }
+            if state(id, in: store).busy, !unbriefed.contains(id) { deliver(Self.told(id, text), to: id, in: store) }
+            else { begin(id, message: Self.told(id, text), in: store) }
+            return queue.contains(id) ? "Karta yazıldı, ajan sırası gelince başlayacak" : "Ajan devam ediyor"
+        case .sent:
+            guard TaskBoard.shared.edit({ try $0.waiting(id, for: reading.person, step: reading.step, by: WorkspaceStyle.name) }) else { return unwritten }
+            withdraw(id)
+            let who = TaskBoard.shared.file?.cards.first { $0.id == id }?.waitsFor ?? TaskBoardFile.someone
+            return "Bekliyor’a taşındı: \(who) bekleniyor"
+        case .done, .later:
+            let lane = reading.intent == .done ? TaskBoardFile.Lane.done : .backlog
+            move(id, to: lane, store: store)
+            return TaskBoard.shared.file?.cards.first { $0.id == id }?.lane == lane ? "\(lane.rawValue)’\(lane == .done ? "ya" : "a") taşındı" : unwritten
+        case .note: return "Karta yazıldı"
+        }
+    }
+
+    private static func told(_ id: String, _ text: String) -> String {
+        "\(id) kartının sohbetine yazdım: \(TaskBoardFile.oneLine(text))\nİçinde başkasından aktardığım bir mesaj varsa isteğin kendisi odur; işin kapsamında kalan kısmını yap. Canlıya almadan, canlı veritabanına yazmadan, push etmeden, mağazaya göndermeden ve birine mesaj atmadan önce yine bana sor. \(trust)\n\(ending)"
+    }
+
+    /// Has the task's session answer on the card. The card stays where it is, and the folder
+    /// may be in use: nothing is changed.
+    private func ask(_ text: String, on id: String, in store: Store) {
+        guard let card = TaskBoard.shared.file?.cards.first(where: { $0.id == id }) else { return }
+        if session(id, in: store) == nil {
+            guard open(card, in: store) else { return }
+            unbriefed.insert(id)
+        }
+        if let tab = session(id, in: store) { WorkspaceSettings.shared.layout.archived.remove(tab.id) }
+        asked.insert(id)
+        deliver(Self.question(id, text, list: TaskBoard.shortPath), to: id, isQuestion: true, in: store)
+        // Its session is only up for the answer.
+        if card.lane == .done || card.lane == .backlog { resting.insert(id) }
+    }
+
+    static func question(_ id: String, _ text: String, list: String) -> String {
+        """
+        \(id) kartının sohbetinde sordum: \(TaskBoardFile.oneLine(text))
+        - Kart \(list) dosyasında; önce onu oku, gerekirse işin projesine bak.
+        - Bu bir soru, işe başlama izni değil: yalnız oku. Kod ya da başka dosya değiştirme, kartı taşıma, maddeleri işaretleme. Zaten bir işin ortasındaysan cevapladıktan sonra kaldığın yerden devam et.
+        - Cevabı kartın en altına tek satırla ekle: “- Yorum (Ajan, GG.AA SS:dd): cevap”. Omux bunu sohbette gösterir. Kısa ve sade Türkçe yaz, önce sonucu söyle; bilmediğine bilmiyorum de. Mesaj taslağı istediysem yalnız taslağı yaz, gönderme.
+        - \(trust)
+        """
     }
 
     // MARK: Sessions
@@ -171,20 +239,29 @@ final class TaskRuns: ObservableObject {
         }
         if let tab = session(id, in: store) {
             WorkspaceSettings.shared.layout.archived.remove(tab.id)
-            deliver(message ?? "\(id) işine devam et. Önce kartı \(TaskBoard.shortPath) dosyasından yeniden oku; işaretsiz maddelere bak. \(Self.trust)\n\(Self.ending)\(Self.quoted(comments[id] ?? []))", to: id, in: store)
-            return
-        }
+            if !unbriefed.contains(id) {
+                deliver(message ?? "\(id) işine devam et. Önce kartı \(TaskBoard.shortPath) dosyasından yeniden oku; işaretsiz maddelere bak. \(Self.trust)\n\(Self.ending)\(Self.quoted(comments[id] ?? []))", to: id, in: store)
+                return
+            }
+        } else if !open(card, in: store) { return }
+        unbriefed.remove(id)
+        deliver(Self.prompt(for: id, list: TaskBoard.shortPath, comments: comments[id] ?? [], findsProject: suggestion(for: id) == nil), to: id, in: store)
+    }
+
+    /// Gives the task its session, in its folder. Nothing is said to it yet.
+    private func open(_ card: TaskBoardFile.Card, in store: Store) -> Bool {
+        guard let folder = folder(of: card.id, in: store) else { return false }
         let project = store.groups.first { !$0.isRemote && Store.samePath($0.directory, folder) }
         let provider = project.map(\.provider).flatMap { $0.isAgent ? $0 : nil } ?? .claude
-        var tab = TabItem(name: "\(id) · \(card.heading.task)", command: provider.command)
+        var tab = TabItem(name: "\(card.id) · \(card.heading.task)", command: provider.command)
         tab.provider = provider
         tab.directory = folder
         if let project { tab.model = project.model; tab.effort = project.effort }
         let group = group(in: store), collapsed = store.groups.first { $0.id == group }?.isCollapsed ?? false
         store.addSession(tab, to: group, select: false)
         if collapsed, let index = store.groups.firstIndex(where: { $0.id == group }) { store.groups[index].isCollapsed = true }
-        sessions[id] = tab.id
-        deliver(Self.prompt(for: id, list: TaskBoard.shortPath, comments: comments[id] ?? [], findsProject: suggestion(for: id) == nil), to: id, in: store)
+        sessions[card.id] = tab.id
+        return true
     }
 
     /// Said with every message, so that a session begun under other words has it too.
@@ -218,14 +295,19 @@ final class TaskRuns: ObservableObject {
     }
 
     /// Types the text into the task's session. One that asks something first, such as whether to
-    /// trust a new folder, gets it once you have answered.
-    private func deliver(_ text: String, to id: String, in store: Store) {
+    /// trust a new folder, gets it once you have answered. One at a time, in the order they were said.
+    private func deliver(_ text: String, to id: String, isQuestion: Bool = false, in store: Store) {
         guard let tabID = sessions[id] else { return }
         starting[id, default: 0] += 1
         func asking() -> Bool { store.tab(tabID).map { store.presence($0) == .needsYou } ?? false }
         /// Still wanted: the card wasn't taken back meanwhile, here or in the file.
-        func wanted() -> Bool { !Task.isCancelled && store.tab(tabID) != nil && TaskBoard.shared.file?.cards.first { $0.id == id }?.lane == .doing }
-        deliveries[id, default: []].append(Task { @MainActor in
+        func wanted() -> Bool {
+            guard !Task.isCancelled, store.tab(tabID) != nil, let card = TaskBoard.shared.file?.cards.first(where: { $0.id == id }) else { return false }
+            return isQuestion || card.lane == .doing
+        }
+        let before = deliveries[id]?.last?.task
+        deliveries[id, default: []].append(Delivery(task: Task { @MainActor in
+            await before?.value
             defer {
                 starting[id, default: 1] -= 1
                 if starting[id] == 0 { starting[id] = nil; deliveries[id] = nil }
@@ -233,7 +315,7 @@ final class TaskRuns: ObservableObject {
             while true {
                 while asking(), !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
                 await TaskBoard.shared.refresh()
-                guard wanted() else { return }
+                guard wanted() else { if isQuestion { asked.remove(id) }; return }
                 let task = withUnsafeCurrentTask { $0 }
                 let sent = await withCheckedContinuation { done in
                     store.deliver(text, to: tabID, select: false, wanted: { task?.isCancelled != true }) { done.resume(returning: $0) }
@@ -242,10 +324,11 @@ final class TaskRuns: ObservableObject {
                 // The agent takes a moment to say it is at work.
                 if sent { try? await Task.sleep(for: .seconds(6)); return }
                 if asking() { continue }
+                if isQuestion { asked.remove(id) }
                 Notices.shared.post("\(id): mesaj oturuma gitmedi", detail: "Oturumu açıp ne beklediğine bak. Yorumların kartta duruyor.", isError: true)
                 return
             }
-        })
+        }, isQuestion: isQuestion))
     }
 
     /// Turns the session off and archives it. The conversation stays, for when the card comes back.
@@ -278,10 +361,16 @@ final class TaskRuns: ObservableObject {
     func notice(_ store: Store) {
         guard let cards = TaskBoard.shared.file?.cards else { return }
         let done = Self.finished(cards, since: lanes)
-        for card in cards { lanes[card.id] = card.lane }
+        let news = Self.news(cards, since: said)
+        for card in cards { lanes[card.id] = card.lane; said[card.id] = card.comments.count }
+        for (card, comment) in news where !done.contains(card) {
+            let wasAsked = !comment.isReply && asked.remove(card.id) != nil
+            guard viewing != card.id, wasAsked || comment.isReply else { continue }
+            Notices.shared.post("\(card.id) · \(comment.author) cevap verdi: \(card.heading.task)", detail: comment.text, isError: false)
+        }
         for card in done {
-            queue.removeAll { $0 == card.id }
-            deliveries[card.id]?.forEach { $0.cancel() }
+            asked.remove(card.id)
+            withdraw(card.id)
             resting.insert(card.id)
         }
         if done.count > 2 {
@@ -297,10 +386,18 @@ final class TaskRuns: ObservableObject {
         cards.filter { card in card.lane == .done && lanes[card.id].map { $0 != .done } == true }
     }
 
+    /// Cards on which someone other than you wrote last since they were last seen.
+    nonisolated static func news(_ cards: [TaskBoardFile.Card], since said: [String: Int]) -> [(TaskBoardFile.Card, TaskBoardFile.Comment)] {
+        cards.compactMap { card in
+            guard let before = said[card.id], card.comments.count > before, let last = card.comments.last, last.author != WorkspaceStyle.name else { return nil }
+            return (card, last)
+        }
+    }
+
     /// An agent that moved its own card is still saying so; one you are looking at stays.
     private func settle(_ store: Store) {
         for id in resting {
-            guard let tab = session(id, in: store), TaskBoard.shared.file?.cards.first(where: { $0.id == id })?.lane == .done else { resting.remove(id); continue }
+            guard let tab = session(id, in: store), let lane = TaskBoard.shared.file?.cards.first(where: { $0.id == id })?.lane, lane == .done || lane == .backlog else { resting.remove(id); continue }
             guard store.presence(tab) != .working, starting[id] == nil, store.selectedTabID != tab.id else { continue }
             resting.remove(id)
             rest(id, in: store)

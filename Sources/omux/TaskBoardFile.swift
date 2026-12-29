@@ -36,11 +36,12 @@ struct TaskBoardFile: Equatable {
         let text: String
     }
 
-    /// "- Yorum (Ada, 02.02 12:00): …".
+    /// "- Yorum (Ada, 02.02 12:00): …", or "- Cevap (Ada, …): …" for what someone answered elsewhere.
     struct Comment: Equatable {
         let author: String
         let date: String
         let text: String
+        var isReply = false
     }
 
     struct Card: Identifiable, Equatable {
@@ -60,10 +61,31 @@ struct TaskBoardFile: Equatable {
                 return Event(kind: String(match.1), date: String(match.2), text: field.shown)
             }
         }
-        /// What you and the agents wrote on it, in the order it was written.
+        /// What you, the agents and those you asked wrote on it, in the order it was written.
         var comments: [Comment] { fields.compactMap(Self.comment) }
         private static func comment(_ field: Field) -> Comment? {
-            field.key.wholeMatch(of: #/(?:Yorum|Not) \(([^,()]+), ([^()]*\d[^()]*)\)/#).map { Comment(author: String($0.1), date: String($0.2), text: field.shown) }
+            field.key.wholeMatch(of: #/(Yorum|Not|Cevap) \(([^,()]+), ([^()]*\d[^()]*)\)/#).map {
+                Comment(author: String($0.2), date: String($0.3), text: field.shown, isReply: $0.1 == "Cevap")
+            }
+        }
+        /// Who answered, until you or the agent write after it.
+        var answeredBy: String? {
+            guard lane != .done, let last = comments.last, last.isReply else { return nil }
+            return last.author
+        }
+        /// Whole days since the last dated line, the request's included. Lines name no year: it is the latest that isn't ahead.
+        func quietDays(at now: Date, calendar: Calendar = .current) -> Int? {
+            let today = calendar.startOfDay(for: now)
+            return fields.compactMap { field -> Int? in
+                guard let match = (field.key == "Kim" ? field.value : field.key).firstMatch(of: #/\b(\d{1,2})\.(\d{1,2})\b/#),
+                      let day = Int(match.1), let month = Int(match.2) else { return nil }
+                let year = calendar.component(.year, from: now)
+                return [year, year - 1].lazy.compactMap { year -> Int? in
+                    let parts = DateComponents(year: year, month: month, day: day)
+                    guard parts.isValidDate(in: calendar), let date = calendar.date(from: parts), date <= today else { return nil }
+                    return calendar.dateComponents([.day], from: date, to: today).day
+                }.first
+            }.min()
         }
         /// "Ada Bel (birebir) · 01.02 09:00" in its three parts.
         var request: (name: String, place: String?, time: String?)? {
@@ -267,6 +289,12 @@ struct TaskBoardFile: Equatable {
     func settingTurn(_ id: String, who: String, step: String) throws -> String {
         let step = Self.oneLine(step)
         return try setting(Self.turnKey, to: who + (step.isEmpty ? "" : " · " + step), on: id)
+    }
+
+    /// Waits for `who` from now on, wherever the card was.
+    func waiting(_ id: String, for who: String, step: String, by name: String, on date: Date = Date()) throws -> String {
+        let who = Self.oneLine(who).replacingOccurrences(of: "·", with: "")
+        return try TaskBoardFile(try moving(id, to: .todo, by: name, on: date)).settingTurn(id, who: who.isEmpty || who == Self.mine ? Self.someone : who, step: step)
     }
 
     /// Changes the card's "- Key: …" line, or puts one under its title.

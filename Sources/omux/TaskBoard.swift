@@ -99,6 +99,7 @@ struct TaskBoardPage: View {
                     ScrollView { WorkspaceActivity(section: .inbox, full: true) }
                         .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: waiting < 3)
                 }
+                TaskInboxBox(file: file) { opened = OpenedTask(id: $0) }
                 projects(file)
                 GeometryReader { space in
                     let columns = TaskBoardFile.Lane.allCases
@@ -135,7 +136,9 @@ struct TaskBoardPage: View {
 
     private func cards(_ file: TaskBoardFile, in lane: TaskBoardFile.Lane) -> [TaskBoardFile.Card] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        return file.cards.filter { $0.lane == lane && (project == nil || file.project(of: $0) == project) && (query.isEmpty || $0.source.localizedStandardContains(query)) }
+        let cards = file.cards.filter { $0.lane == lane && (project == nil || file.project(of: $0) == project) && (query.isEmpty || $0.source.localizedStandardContains(query)) }
+        // Someone answered: that is what to look at first.
+        return lane == .mine ? cards.filter { $0.answeredBy != nil } + cards.filter { $0.answeredBy == nil } : cards
     }
 
     /// Every project with open work, the busiest first.
@@ -307,6 +310,11 @@ private struct TaskCard: View {
                 Text(step).font(.system(size: 12.5)).foregroundStyle(WorkspaceStyle.text).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let name = card.answeredBy {
+                Text("\(name) cevap verdi").font(.system(size: 12, weight: .semibold)).foregroundStyle(WorkspaceStyle.mint).lineLimit(1)
+            } else if card.lane == .waiting, let days = card.quietDays(at: Date()), days > 1 {
+                Text("\(days) gündür ses yok").font(.system(size: 12, weight: .medium)).foregroundStyle(WorkspaceStyle.amber)
+            }
             let state = runs.state(card.id, in: store)
             if card.lane == .doing || (card.lane != .done && (state.busy || state == .failed)) { RunLabel(state: state) }
             HStack(spacing: 6) {
@@ -318,7 +326,7 @@ private struct TaskCard: View {
                             .foregroundStyle(WorkspaceStyle.mint).contentShape(Rectangle())
                     }.buttonStyle(.plain).help("Ajan arkada çalışır, bu sayfadan çıkmazsın")
                 }
-                if !card.comments.isEmpty { Text("\(card.comments.count) yorum") }
+                if !card.comments.isEmpty { Text("\(card.comments.count) mesaj") }
                 if card.lane != .done, !card.checks.isEmpty {
                     Text("\(card.checks.count(where: \.done))/\(card.checks.count)").monospacedDigit()
                         .help("Biten madde sayısı").accessibilityLabel("\(card.checks.count) maddenin \(card.checks.count(where: \.done)) tanesi bitti")
@@ -407,13 +415,15 @@ private struct RunLabel: View {
 
 /// One task in full: what is wanted and how on the left with what happened since, and where it
 /// stands on the right, where it can be changed.
-private struct TaskSheet: View {
+struct TaskSheet: View {
     @EnvironmentObject private var store: Store
     @ObservedObject private var board = TaskBoard.shared
     @ObservedObject private var runs = TaskRuns.shared
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var inbox = TaskInbox.shared
+    private static let end = "end"
     let id: String
-    @State private var note = ""
+    @State private var showsPast = false
     @State private var newCheck = ""
     @State private var step = ""
     /// The card as it was when editing began, and its text since.
@@ -428,16 +438,19 @@ private struct TaskSheet: View {
                 if editing != nil { editor(card) } else {
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
-                            ScrollView { content(card).padding(24).frame(maxWidth: .infinity, alignment: .leading) }
-                            WorkspaceStyle.hairline.frame(height: 1)
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(alignment: .bottom, spacing: 8) {
-                                    TextField("Yorum yaz", text: $note, axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder).onSubmit(addNote)
-                                    Button("Gönder", action: addNote).disabled(note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            ScrollViewReader { scroll in
+                                ScrollView {
+                                    VStack(alignment: .leading, spacing: 24) {
+                                        content(card)
+                                        section("Sohbet") { TaskConversation(card: card) }
+                                        Color.clear.frame(height: 1).id(Self.end)
+                                    }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                Text(runs.commentReaches(id, in: store) ? "Karta yazılır ve ajana gider; ajan işe devam eder." : "Karta yazılır; ajan işe başlayınca okur.")
-                                    .font(.system(size: 11.5)).foregroundStyle(WorkspaceStyle.muted)
-                            }.padding(.horizontal, 24).padding(.vertical, 12)
+                                .onAppear { if card.answeredBy != nil { DispatchQueue.main.async { scroll.scrollTo(Self.end, anchor: .bottom) } } }
+                                .onChange(of: card.comments.count + (inbox.reading[id] == nil ? 0 : 1)) { withAnimation(.snappy(duration: 0.25)) { scroll.scrollTo(Self.end, anchor: .bottom) } }
+                            }
+                            WorkspaceStyle.hairline.frame(height: 1)
+                            TaskChatBox(card: card)
                         }
                         WorkspaceStyle.hairline.frame(width: 1)
                         ScrollView { side(card, file: file).padding(20) }.frame(width: 264).background(WorkspaceStyle.well)
@@ -450,7 +463,8 @@ private struct TaskSheet: View {
         }
         .frame(minWidth: 680, idealWidth: 940, maxWidth: 940, minHeight: 400, idealHeight: 680, maxHeight: 680)
         .background(WorkspaceStyle.background)
-        .onAppear { board.problem = nil }
+        .onAppear { board.problem = nil; runs.viewing = id }
+        .onDisappear { if runs.viewing == id { runs.viewing = nil } }
         .sheet(item: Binding(get: { runs.asking == id ? OpenedTask(id: id) : nil }, set: { if $0 == nil { runs.asking = nil } })) {
             ChooseFolderSheet(id: $0.id).environmentObject(store)
         }
@@ -513,22 +527,20 @@ private struct TaskSheet: View {
                 }
                 TextField("Madde ekle", text: $newCheck).textFieldStyle(.plain).font(.system(size: 13)).onSubmit(addCheck)
             }
-            if !card.comments.isEmpty {
-                section("Yorumlar", count: "\(card.comments.count)") {
-                    ForEach(Array(card.comments.enumerated()), id: \.offset) { _, comment in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(comment.author).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(WorkspaceStyle.ink)
-                                Text(comment.date).font(.system(size: 12).monospacedDigit()).foregroundStyle(WorkspaceStyle.muted)
-                            }
-                            paragraph(comment.text)
-                        }
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(comment.author == WorkspaceStyle.name ? WorkspaceStyle.raised : WorkspaceStyle.well, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                }
-            }
-            let images = card.fields.filter { ["Görsel", "Görseller"].contains($0.key) }
+            past(card)
+        }
+    }
+
+    /// What happened and what was noted, folded: the conversation comes right under what is wanted.
+    @ViewBuilder private func past(_ card: TaskBoardFile.Card) -> some View {
+        let images = card.fields.filter { ["Görsel", "Görseller"].contains($0.key) }
+        // Written when the task came in and not dated: what happened since may have settled it.
+        let notes = card.fields.filter { $0.key == "Not" || $0.key.isEmpty }
+        if !images.isEmpty || !notes.isEmpty || !card.history.isEmpty {
+            Button(showsPast ? "Geçmişi ve notları gizle" : "Geçmişi ve notları göster") { showsPast.toggle() }
+                .buttonStyle(.plain).font(.system(size: 12.5, weight: .medium)).foregroundStyle(WorkspaceStyle.muted)
+        }
+        if showsPast {
             if !images.isEmpty { section("Görsellerde ne var") { ForEach(Array(images.enumerated()), id: \.offset) { _, field in paragraph(field.shown) } } }
             if !card.history.isEmpty {
                 section("Ne oldu") {
@@ -543,8 +555,6 @@ private struct TaskSheet: View {
                     }
                 }
             }
-            // Written when the task came in and not dated: what happened since may have settled it.
-            let notes = card.fields.filter { $0.key == "Not" || $0.key.isEmpty }
             if !notes.isEmpty { section("İlk notlar") { ForEach(Array(notes.enumerated()), id: \.offset) { _, field in paragraph(field.shown) } } }
         }
     }
@@ -644,12 +654,6 @@ private struct TaskSheet: View {
             Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(WorkspaceStyle.muted)
             content()
         }.font(.system(size: 13)).foregroundStyle(WorkspaceStyle.text)
-    }
-
-    private func addNote() {
-        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        if runs.comment(text, on: id, store: store) { note = "" }
     }
 
     private func addCheck() {

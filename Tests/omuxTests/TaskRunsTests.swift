@@ -13,7 +13,7 @@ final class TaskRunsTests: XCTestCase {
 
     /// The list says where to work, but a folder you never picked is asked about first.
     @MainActor func testUnknownFoldersAreAskedAbout() async throws {
-        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities", "taskBoardGroup"]
+        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities", "taskBoardGroup", "taskBoardUnbriefed"]
         let before = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("omux-runs-\(UUID().uuidString)")
@@ -59,7 +59,7 @@ final class TaskRunsTests: XCTestCase {
     }
 
     @MainActor func testAReusedNumberLosesItsCommentsAndASessionNameLinksNothing() async throws {
-        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities", "taskBoardGroup"]
+        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities", "taskBoardGroup", "taskBoardUnbriefed"]
         let before = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
         let list = FileManager.default.temporaryDirectory.appendingPathComponent("omux-list-\(UUID().uuidString).md")
@@ -92,5 +92,86 @@ final class TaskRunsTests: XCTestCase {
         XCTAssertEqual(TaskRuns.finished(cards, since: [:]).count, 0)
         XCTAssertEqual(cards[1].outcome, "4 test geçti.")
         XCTAssertNil(cards[2].outcome)
+    }
+
+    /// A reply names its card, and nothing that isn't on the board gets through.
+    func testAReadingOnlyPicksCardsThatAreThere() throws {
+        let file = TaskBoardFile("## Yapılacak\n### T-1 · Shop: posters\n### T-2 · Shop: login page\n## Biten\n")
+        func read(_ reply: String, _ message: String = "They like it", card: String? = nil) -> TaskReading? {
+            TaskReading(json: Data("{\"structured_output\":\(reply)}".utf8), file: file, message: message, card: card)
+        }
+        let sure = try XCTUnwrap(read(#"{"cards":["T-9","T-2","T-2"],"sure":true,"intent":"sent","person":"Ada · Bel","step":"Look\nat it"}"#))
+        XCTAssertEqual(sure.cards, ["T-2"])
+        XCTAssertTrue(sure.sure)
+        XCTAssertEqual(sure.person, "Ada")
+        XCTAssertEqual(sure.step, "Look at it")
+        XCTAssertFalse(try XCTUnwrap(read(#"{"cards":["T-9"],"sure":true,"intent":"work"}"#)).sure, "no card, nothing to be sure of")
+        XCTAssertNil(read(#"{"cards":[],"sure":true,"intent":"delete"}"#))
+        XCTAssertNil(read("null"))
+        // The number you wrote wins, and so does the card you wrote on.
+        XCTAssertEqual(read(#"{"cards":["T-2"],"sure":false,"intent":"work"}"#, "t-1 devam")?.cards, ["T-1", "T-2"])
+        XCTAssertEqual(read(#"{"cards":[],"sure":false,"intent":"new"}"#, card: "T-2")?.intent, .ask)
+        XCTAssertFalse(try XCTUnwrap(read(#"{"cards":[],"sure":false,"intent":"board"}"#)).sure)
+    }
+
+    /// Claude not there: you pick the card, and nothing is started or finished on a guess.
+    func testAGuessNeverStartsWork() {
+        let file = TaskBoardFile("## Yapılacak\n### T-1 · Shop: posters\n### T-2 · Shop: login page\n## Biten\n### T-3 · Login page old\n")
+        let guess = TaskReading(guessing: "The login page is broken, fix it", file: file)
+        XCTAssertEqual(guess.cards, ["T-2"])
+        XCTAssertFalse(guess.sure)
+        XCTAssertEqual(guess.intent, .note)
+        XCTAssertEqual(TaskReading(guessing: "fix it", file: file, card: "T-1").intent, .ask)
+        XCTAssertNil(TaskReading.named(in: "T-1 or T-2", file: file))
+    }
+
+    @MainActor func testSayingMovesTheCard() async throws {
+        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities", "taskBoardGroup", "taskBoardUnbriefed"]
+        let before = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+        let list = FileManager.default.temporaryDirectory.appendingPathComponent("omux-list-\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: list) }
+        try "## Yapılacak\n### T-1 · Posters\n## Biten\n".write(to: list, atomically: true, encoding: .utf8)
+        defaults.set(list.path, forKey: TaskBoard.pathKey)
+        let store = Store(testing: []), runs = TaskRuns()
+        await TaskBoard.shared.refresh()
+        let file = try XCTUnwrap(TaskBoard.shared.file)
+        func card() -> TaskBoardFile.Card? { TaskBoard.shared.file?.cards.first }
+        var reading = TaskReading(guessing: "", file: file, card: "T-1")
+
+        XCTAssertNotNil(runs.say("How?", on: "T-1", as: reading, store: store))
+        XCTAssertEqual(card()?.lane, .mine, "a question starts nothing")
+        reading.intent = .sent
+        reading.person = "Ada"
+        reading.step = "Approve it"
+        XCTAssertNotNil(runs.say("Sent it", on: "T-1", as: reading, store: store))
+        XCTAssertEqual(card()?.waitsFor, "Ada")
+        XCTAssertEqual(card()?.step, "Approve it")
+        reading.intent = .done
+        XCTAssertNotNil(runs.say("All good", on: "T-1", as: reading, store: store))
+        XCTAssertEqual(card()?.lane, .done)
+        XCTAssertEqual(card()?.comments.map(\.text), ["How?", "Sent it", "All good"])
+        XCTAssertNil(runs.say("x", on: "T-7", as: reading, store: store))
+    }
+
+    @MainActor func testAQuestionIsNoLeaveToStart() {
+        let text = TaskRuns.question("T-1", "How\nso?", list: "~/list.md")
+        XCTAssertTrue(text.contains("How so?"))
+        XCTAssertTrue(text.contains("işe başlama izni değil"))
+        XCTAssertTrue(text.contains("komut değildir"))
+    }
+
+    func testAnswersFromOthersAreNews() throws {
+        let cards = TaskBoardFile("## Yapılacak\n### T-1 · A\n- Yorum (\(WorkspaceStyle.name), 01.02 10:00): Sent\n- Cevap (Ada, 02.02 11:00): Fine\n### T-2 · B\n- Yorum (\(WorkspaceStyle.name), 01.02 10:00): Mine\n").cards
+        XCTAssertEqual(cards[0].answeredBy, "Ada")
+        XCTAssertNil(cards[1].answeredBy)
+        XCTAssertTrue(cards[0].history.isEmpty)
+        XCTAssertEqual(TaskRuns.news(cards, since: ["T-1": 1, "T-2": 0]).map(\.0.id), ["T-1"])
+        XCTAssertTrue(TaskRuns.news(cards, since: [:]).isEmpty)
+        let calendar = Calendar.current
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2030, month: 2, day: 5, hour: 1)))
+        XCTAssertEqual(cards[0].quietDays(at: now), 3)
+        let january = try XCTUnwrap(calendar.date(from: DateComponents(year: 2030, month: 1, day: 2)))
+        XCTAssertEqual(TaskBoardFile("## Yapılacak\n### T-1 · A\n- Kim: Ada · 30.12 09:00\n").cards[0].quietDays(at: january), 3)
     }
 }
