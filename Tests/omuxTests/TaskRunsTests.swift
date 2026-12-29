@@ -13,7 +13,7 @@ final class TaskRunsTests: XCTestCase {
 
     /// The list says where to work, but a folder you never picked is asked about first.
     @MainActor func testUnknownFoldersAreAskedAbout() async throws {
-        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders"]
+        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities"]
         let before = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("omux-runs-\(UUID().uuidString)")
@@ -48,5 +48,40 @@ final class TaskRunsTests: XCTestCase {
         XCTAssertTrue(TaskRuns.known(home, projects: [home]))
         XCTAssertTrue(TaskRuns.prompt(for: "T-1", list: "l", comments: [], findsProject: true).contains("kendin bul"))
         XCTAssertFalse(TaskRuns.prompt(for: "T-1", list: "l", comments: []).contains("kendin bul"))
+    }
+
+    /// A number used again must not hand the old task's comments and session to the new one.
+    func testATaskIsKnownByItsTitleOrWhoAsked() {
+        XCTAssertTrue(TaskRuns.sameTask(["Old title", "Ada · 1.1"], ["New title", "Ada · 1.1"]))
+        XCTAssertTrue(TaskRuns.sameTask(["Title", ""], ["Title", "Ada · 1.1"]))
+        XCTAssertFalse(TaskRuns.sameTask(["Title", "Ada · 1.1"], ["Another", "Bob · 2.1"]))
+        XCTAssertFalse(TaskRuns.sameTask(["Title", ""], ["Another", ""]), "nothing written is no match")
+    }
+
+    @MainActor func testAReusedNumberLosesItsCommentsAndASessionNameLinksNothing() async throws {
+        let defaults = UserDefaults.standard, keys = [TaskBoard.pathKey, "taskBoardSessions", "taskBoardComments", "taskBoardFolders", "taskBoardIdentities"]
+        let before = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
+        let list = FileManager.default.temporaryDirectory.appendingPathComponent("omux-list-\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: list) }
+        func write(_ title: String) async throws {
+            try "## Yapılacak\n### T-1 · \(title)\n## Biten\n".write(to: list, atomically: true, encoding: .utf8)
+            await TaskBoard.shared.refresh()
+        }
+        defaults.set(list.path, forKey: TaskBoard.pathKey)
+        let store = Store(testing: []), runs = TaskRuns()
+        var group = TabGroup(name: "work", directory: nil)
+        group.tabs = [TabItem(name: "T-1 · First", command: "")]
+        store.groups.append(group)
+        func kept() -> [String]? { (defaults.dictionary(forKey: "taskBoardComments") as? [String: [String]])?["T-1"] }
+
+        try await write("First")
+        XCTAssertNil(runs.session("T-1", in: store))
+        XCTAssertTrue(runs.comment("one", on: "T-1", store: store))
+        XCTAssertTrue(runs.comment("two", on: "T-1", store: store))
+        XCTAssertEqual(kept(), ["one", "two"])
+        try await write("Something else entirely")
+        XCTAssertTrue(runs.comment("three", on: "T-1", store: store))
+        XCTAssertEqual(kept(), ["three"])
     }
 }
