@@ -5,14 +5,14 @@ import Foundation
 /// only copy. Every edit here moves or changes whole lines of one card and leaves the rest as is.
 struct TaskBoardFile: Equatable {
     enum Column: String, CaseIterable, Identifiable {
-        case todo = "Yapılacak", doing = "Yapılıyor", unsure = "Emin değilim", done = "Biten"
+        case todo = "Yapılacak", doing = "Yapılıyor", unsure = "Emin değilim", backlog = "Backlog", done = "Biten"
         var id: Self { self }
     }
 
     /// What the board shows. "Yapılacak" is split by whose turn it is, from the card's "Sıra" line,
     /// so what others hold up doesn't stand among what you can do now.
     enum Lane: String, CaseIterable, Identifiable {
-        case mine = "Sıra sende", doing = "Yapılıyor", waiting = "Bekliyor", done = "Yapıldı"
+        case backlog = "Backlog", mine = "Sıra sende", doing = "Yapılıyor", waiting = "Bekliyor", done = "Yapıldı"
         var id: Self { self }
     }
 
@@ -36,6 +36,13 @@ struct TaskBoardFile: Equatable {
         let text: String
     }
 
+    /// "- Yorum (Ada, 02.02 12:00): …".
+    struct Comment: Equatable {
+        let author: String
+        let date: String
+        let text: String
+    }
+
     struct Card: Identifiable, Equatable {
         /// "T-12"; never changes and is never used again.
         let id: String
@@ -49,9 +56,14 @@ struct TaskBoardFile: Equatable {
         /// What happened to it, the latest first.
         var history: [Event] {
             fields.reversed().compactMap { field in
-                guard let match = field.key.wholeMatch(of: #/(.*?) ?\((.*\d.*)\)/#) else { return nil }
+                guard Self.comment(field) == nil, let match = field.key.wholeMatch(of: #/(.*?) ?\((.*\d.*)\)/#) else { return nil }
                 return Event(kind: String(match.1), date: String(match.2), text: field.shown)
             }
+        }
+        /// What you and the agents wrote on it, in the order it was written.
+        var comments: [Comment] { fields.compactMap(Self.comment) }
+        private static func comment(_ field: Field) -> Comment? {
+            field.key.wholeMatch(of: #/(?:Yorum|Not) \(([^,()]+), ([^()]*\d[^()]*)\)/#).map { Comment(author: String($0.1), date: String($0.2), text: field.shown) }
         }
         /// "Ada Bel (birebir) · 01.02 09:00" in its three parts.
         var request: (name: String, place: String?, time: String?)? {
@@ -88,6 +100,7 @@ struct TaskBoardFile: Equatable {
             switch column {
             case .done: .done
             case .doing: .doing
+            case .backlog: .backlog
             case .todo, .unsure: waitsFor == nil ? .mine : .waiting
             }
         }
@@ -119,6 +132,8 @@ struct TaskBoardFile: Equatable {
 
     static let alreadyDoneMark = "yaptı zaten"
     static let turnKey = "Sıra"
+    /// "- Klasör: ~/projects/shop": where the task is worked on.
+    static let folderKey = "Klasör"
     static let mine = "Sende"
     static let someone = "Cevap"
     static let unclear = "Belirsiz"
@@ -172,6 +187,14 @@ struct TaskBoardFile: Equatable {
         return cards.lazy.compactMap(\.label?.project).first { plain(name).hasPrefix(plain($0)) } ?? name
     }
 
+    /// Where the task is worked on: its own folder, else that of a card with the very same label.
+    /// Nothing looser: an agent started in the wrong folder does the wrong work.
+    func folder(of card: Card) -> String? {
+        card.value(Self.folderKey) ?? card.value("Etiket").flatMap { label in
+            cards.first { $0.value("Etiket") == label && $0.value(Self.folderKey) != nil }?.value(Self.folderKey)
+        }
+    }
+
     /// "- Key: value", with a date and time in the key allowed: "- Durum (02.02 18:09): …".
     private static func field(_ line: String) -> Field? {
         guard let match = line.wholeMatch(of: #/- ([^:(]{1,40}(?:\([^)]{1,80}\))?): ?(.*)/#)
@@ -207,12 +230,12 @@ struct TaskBoardFile: Equatable {
     }
 
     /// Puts the card on top of another column, with a line on it when that settles or reopens it.
-    func moving(_ id: String, to column: Column, by name: String, on date: Date = Date()) throws -> String {
+    func moving(_ id: String, to column: Column, by name: String, worked: Bool = false, on date: Date = Date()) throws -> String {
         let range = try range(of: id)
         guard let card = cards.first(where: { $0.id == id }), card.column != column else { return text }
         var lines = lines
         var block = Array(lines[range])
-        if column == .done { block.append("- Sonuç (\(Self.day(date))): \(name) \(Self.alreadyDoneMark), panodan işaretlendi.") }
+        if column == .done { block.append("- Sonuç (\(Self.day(date))): \(name) " + (worked ? "kontrol etti, bitti." : "\(Self.alreadyDoneMark), panodan işaretlendi.")) }
         else if card.column == .done { block.append("- Durum (\(Self.day(date))): Panodan yeniden açıldı.") }
         var end = range.upperBound
         while end < lines.count, lines[end].allSatisfy(\.isWhitespace), end < lines.count - 1 { end += 1 }
@@ -220,13 +243,14 @@ struct TaskBoardFile: Equatable {
         return Self.inserting(block, on: column, into: lines)
     }
 
-    /// Puts the card in a lane. A turn set by hand has no next step: the old one was for the old turn.
-    func placing(_ id: String, in lane: Lane, by name: String, on date: Date = Date()) throws -> String {
+    /// Puts the card in a lane; `worked` says an agent did it, so it wasn't done already. A turn set by hand has no next step: the old one was for the old turn.
+    func placing(_ id: String, in lane: Lane, by name: String, worked: Bool = false, on date: Date = Date()) throws -> String {
         guard let card = cards.first(where: { $0.id == id }) else { throw Failure.missing(id) }
         guard card.lane != lane else { return text }
         switch lane {
         case .doing: return try moving(id, to: .doing, by: name, on: date)
-        case .done: return try moving(id, to: .done, by: name, on: date)
+        case .backlog: return try moving(id, to: .backlog, by: name, on: date)
+        case .done: return try moving(id, to: .done, by: name, worked: worked, on: date)
         case .mine, .waiting:
             let moved = TaskBoardFile(try moving(id, to: .todo, by: name, on: date))
             if moved.cards.first(where: { $0.id == id })?.lane == lane { return moved.text }
@@ -235,10 +259,15 @@ struct TaskBoardFile: Equatable {
     }
 
     func settingTurn(_ id: String, who: String, step: String) throws -> String {
-        let range = try range(of: id), step = Self.oneLine(step)
+        let step = Self.oneLine(step)
+        return try setting(Self.turnKey, to: who + (step.isEmpty ? "" : " · " + step), on: id)
+    }
+
+    /// Changes the card's "- Key: …" line, or puts one under its title.
+    func setting(_ key: String, to value: String, on id: String) throws -> String {
+        let range = try range(of: id), line = "- \(key): " + Self.oneLine(value)
         var lines = lines
-        let line = "- \(Self.turnKey): \(who)" + (step.isEmpty ? "" : " · " + step)
-        if let old = lines[range].firstIndex(where: { $0.hasPrefix("- \(Self.turnKey):") }) { lines[old] = line }
+        if let old = lines[range].firstIndex(where: { $0.hasPrefix("- \(key):") }) { lines[old] = line }
         else { lines.insert(line, at: range.lowerBound + 1) }
         return lines.joined(separator: "\n")
     }
@@ -289,10 +318,10 @@ struct TaskBoardFile: Equatable {
         return (Self.inserting(block, on: .todo, into: lines), id)
     }
 
-    func noting(_ id: String, _ note: String, by name: String, on date: Date = Date()) throws -> String {
+    func commenting(_ id: String, _ comment: String, by name: String, on date: Date = Date()) throws -> String {
         let range = try range(of: id)
         var lines = lines
-        lines.insert("- Not (\(name), \(Self.day(date))): " + Self.oneLine(note), at: range.upperBound)
+        lines.insert("- Yorum (\(name), \(Self.stamp(date, "dd.MM HH:mm"))): " + Self.oneLine(comment), at: range.upperBound)
         return lines.joined(separator: "\n")
     }
 
@@ -308,7 +337,7 @@ struct TaskBoardFile: Equatable {
         return lines.joined(separator: "\n")
     }
 
-    private static func oneLine(_ text: String) -> String {
+    static func oneLine(_ text: String) -> String {
         text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 

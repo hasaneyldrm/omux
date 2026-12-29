@@ -126,6 +126,43 @@ final class TaskBoardTests: XCTestCase {
         XCTAssertEqual(turned.step, "Approve it")
     }
 
+    func testBacklogCommentsAndFolders() throws {
+        let board = TaskBoardFile("""
+        ## Yapılacak
+        ### T-1 · Fix it
+        - Sıra: Sende · Look
+        - Etiket: Shop · Web
+        - Not (Ada, 01.02.2030): Older
+        - Not (01.02 12:00): From the check
+        ### T-2 · More
+        - Etiket: Shop · Web
+        - Klasör: ~/web
+        ### T-3 · App
+        - Etiket: Shop · App
+        ## Biten
+        ### T-4 · Old
+        """)
+        let put = try board.placing("T-1", in: .backlog, by: "Ada", on: date)
+        XCTAssertEqual(put.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }, ["## Yapılacak", "## Backlog", "## Biten"])
+        let shelved = try XCTUnwrap(TaskBoardFile(put).cards.first { $0.id == "T-1" })
+        XCTAssertEqual(shelved.lane, .backlog)
+        XCTAssertEqual(shelved.source, board.cards[0].source)
+        XCTAssertEqual(TaskBoardFile(try TaskBoardFile(put).placing("T-1", in: .mine, by: "Ada", on: date)).cards[0].step, "Look")
+
+        let card = TaskBoardFile(try board.commenting("T-1", "Do\nthis", by: "Ada", on: date)).cards[0]
+        XCTAssertEqual(card.comments.map(\.author), ["Ada", "Ada"])
+        XCTAssertEqual(card.comments.map(\.text), ["Older", "Do this"])
+        XCTAssertEqual(card.history.map(\.text), ["From the check"])
+
+        XCTAssertEqual(board.folder(of: board.cards[0]), "~/web")
+        XCTAssertNil(board.folder(of: board.cards[2]), "another part of the project has to be asked about")
+        XCTAssertNil(board.folder(of: board.cards[3]))
+
+        let done = try board.placing("T-1", in: .done, by: "Ada", worked: true, on: date)
+        XCTAssertFalse(try XCTUnwrap(TaskBoardFile(done).cards.first { $0.id == "T-1" }).alreadyDone)
+        XCTAssertTrue(done.contains("Ada kontrol etti, bitti."))
+    }
+
     func testTheDoingColumnIsAddedInItsPlace() throws {
         let text = try TaskBoardFile(sample).moving("T-2", to: .doing, by: "Ada", on: date)
         let headings = text.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }
@@ -156,7 +193,7 @@ final class TaskBoardTests: XCTestCase {
         let board = TaskBoardFile(sample), card = board.cards[1]
         let edited = try board.replacing(card, with: "### T-2 · First, renamed\n- Kim: Bo\n")
         XCTAssertEqual(TaskBoardFile(edited).cards[1].title, "First, renamed")
-        let theirs = TaskBoardFile(try board.noting("T-2", "hello", by: "Bo", on: date))
+        let theirs = TaskBoardFile(try board.commenting("T-2", "hello", by: "Bo", on: date))
         XCTAssertThrowsError(try theirs.replacing(card, with: "### T-2 · Mine")) { XCTAssertEqual($0 as? TaskBoardFile.Failure, .changed("T-2")) }
         XCTAssertThrowsError(try board.replacing(card, with: "### T-7 · Other number")) { XCTAssertEqual($0 as? TaskBoardFile.Failure, .invalid) }
         XCTAssertThrowsError(try board.replacing(card, with: "### T-2 · A\n## Biten")) { XCTAssertEqual($0 as? TaskBoardFile.Failure, .invalid) }
@@ -172,7 +209,7 @@ final class TaskBoardTests: XCTestCase {
         var tries = 0
         try TaskBoardFile.update(url, backups: backups) { board in
             tries += 1
-            if tries == 1 { try Data(board.noting("T-3", "theirs", by: "Bo").utf8).write(to: url) }
+            if tries == 1 { try Data(board.commenting("T-3", "theirs", by: "Bo").utf8).write(to: url) }
             return try board.moving("T-2", to: .done, by: "Ada")
         }
         XCTAssertEqual(tries, 2)

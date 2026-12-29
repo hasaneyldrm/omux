@@ -5,7 +5,7 @@ All notable changes to omux are listed here. Versions follow [Semantic Versionin
 ## Unreleased (fork)
 
 ### Added
-- **İşler.** The Inbox page is now a board of the task list in `~/Documents/teams-isler.md`: what is yours to do, what waits for someone and what is done, each with its next step. Show one project at a time, and open a card for what is wanted and how, its checklist and its history. Drag cards between columns, add, edit and note tasks, or start one in a project. What sessions wait for stays on top. The file is shared with the scheduled ChatGPT task, whose next run shows under the title. Another file: `defaults write net.pf1.omux taskBoardFile <path>`.
+- **İşler.** The Inbox page is now a board of the task list in `~/Documents/teams-isler.md`: what is yours to do, what waits for someone and what is done, each with its next step. Show one project at a time, and open a card for what is wanted and how, its checklist and its history. Drag cards between columns, add, edit and comment on tasks. Dropping a card on Yapılıyor starts an agent on it in the task's folder, one at a time per folder; it hands the card back when it is done or has a question. Comments on a card go to its session, and finishing the task turns the session off and archives it. Backlog holds what isn't for now. What sessions wait for stays on top. The file is shared with the scheduled ChatGPT task, whose next run shows under the title. Another file: `defaults write net.pf1.omux taskBoardFile <path>`.
 - **Diagnostic log.** Freezes with where omux was stuck, crashes, errors and runs that ended without quitting are kept in `~/Library/Logs/omux/omux.log` (Help › Show Diagnostic Log).
 
 ### Fixed

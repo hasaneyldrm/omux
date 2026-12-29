@@ -135,14 +135,15 @@ extension Store {
     /// Types a prompt into a session from outside it. An agent at its prompt takes it now; a
     /// stopped session is started the way ▶ does and gets it once its agent is up. `done` says
     /// whether it was typed; when it wasn't, the text is left in the session's message box.
-    func deliver(_ text: String, to id: UUID, done: @escaping @MainActor (Bool) -> Void) {
+    /// `select` brings a session that has to be started to the front.
+    func deliver(_ text: String, to id: UUID, select: Bool = true, done: @escaping @MainActor (Bool) -> Void) {
         func ready() -> Bool {
             guard let rt = runtime[id], !rt.exited else { return false }
             return TranscriptPanel.takesInput(rt) && (rt.provider != .codex || rt.tuiReady)
         }
         if ready() { done(sendText(text, to: id, submit: true)); return }
         guard terminal(for: id) != nil else { done(false); return }
-        start(id)
+        if select { start(id) } else { launch(id) }
         Task { @MainActor in
             var promptShown = 0, idle = 0
             for _ in 0..<240 {
@@ -160,7 +161,7 @@ extension Store {
                 }
                 // Nothing in the shell and nothing on its way: the start is asked for once more.
                 idle = shellRunsAgent(id) || isStarting(id) ? 0 : idle + 1
-                if idle == 6 { start(id) }
+                if idle == 6 { if select { start(id) } else { launch(id) } }
             }
             ComposeDrafts.text[id] = text
             ComposeDrafts.version += 1
